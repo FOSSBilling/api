@@ -33,15 +33,17 @@ Deployed environments use separate private B2 package buckets:
 
 Branch Previews share the Preview bucket. Configure their package and asset B2
 settings and bucket-restricted keys in **Previews Base** and on existing Previews
-individually. Preview builds set `EXTENSION_PACKAGES_MODE=disabled` in
-`services/api/cloudflare.config.ts`. To enable packaging for a dedicated test
-Preview, build it from a local checkout with the Preview configuration explicitly enabled.
-Point `EXTENSION_PACKAGES_BASE_URL` at its `/extensions/v2` URL and set
-`EXTENSION_ASSETS_PUBLIC_URL` to the Preview asset base.
+individually. Preview builds disable packaging by default. For a dedicated test
+Preview, temporarily edit the Preview values in `services/api/cloudflare.config.ts`
+in your local checkout. Set `EXTENSION_PACKAGES_MODE` to `bindings.text("enabled")`,
+`EXTENSION_PACKAGES_BASE_URL` to `bindings.text()` with the named Preview's
+`/extensions/v2` URL, and `EXTENSION_ASSETS_PUBLIC_URL` to `bindings.text()` with
+the Preview asset base URL. Run the commands below from the repository root,
+then discard the temporary config edit.
 
 ```sh
 npm run db:migrate:all:preview --workspace @fossbilling/api
-npm run cf-preview -- --preview-name test-packaging
+npm run cf-preview --workspace @fossbilling/api -- --preview-name test-packaging
 ```
 
 From the repository root, `npm test` covers the API routes, Durable Object

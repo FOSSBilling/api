@@ -29,7 +29,6 @@ afterEach(() => {
 function fixture(target: DeployTarget, env = deploymentEnv(target)) {
   const folder = mkdtempSync(join(tmpdir(), "api-deployment-"));
   folders.push(folder);
-  symlinkSync(join(service, "src"), join(folder, "src"), "dir");
   const out = join(folder, ".cloudflare/output/v1");
   mkdirSync(join(out, "workers/default"), { recursive: true });
   writeFileSync(
@@ -78,6 +77,7 @@ describe("API deployment artifact", () => {
     "packages the exact %s SQL",
     (target) => {
       const folder = fixture(target);
+      symlinkSync(join(service, "src"), join(folder, "src"), "dir");
       prepareDeployment(folder, target);
       for (const [binding, dir] of Object.entries(migrationDirectories)) {
         const source = join(service, dir);
@@ -94,6 +94,46 @@ describe("API deployment artifact", () => {
       }
     }
   );
+
+  it("replaces stale packaged SQL when rebuilding the same artifact", () => {
+    const folder = fixture("preview");
+    const oldMigration = "0000_initial.sql";
+    for (const dir of Object.values(migrationDirectories)) {
+      const source = join(folder, dir);
+      mkdirSync(source, { recursive: true });
+      writeFileSync(join(source, oldMigration), "SELECT 1;");
+    }
+    prepareDeployment(folder, "preview");
+    const packaged = join(
+      folder,
+      ".cloudflare/output/migrations/DB_EXTENSIONS"
+    );
+    expect(readdirSync(packaged)).toEqual([oldMigration]);
+
+    const source = join(folder, migrationDirectories.DB_EXTENSIONS);
+    const replacement = "0000_replacement.sql";
+    rmSync(join(source, oldMigration));
+    writeFileSync(join(source, replacement), "SELECT 2;");
+    prepareDeployment(folder, "preview");
+
+    expect(readdirSync(packaged)).toEqual([replacement]);
+    expect(readFileSync(join(packaged, replacement), "utf8")).toBe("SELECT 2;");
+  });
+
+  it("rejects an additional D1 binding without a migration directory", () => {
+    expect(() =>
+      validatePreviewResources(
+        {
+          ...production,
+          DB_EXTRA: { type: "d1", id: "2f937462-e4d8-4ed4-ab3f-3c7a510541de" }
+        },
+        {
+          ...preview,
+          DB_EXTRA: { type: "d1", id: "c93ffde5-c86d-4e99-aaa6-70e53f558c7e" }
+        }
+      )
+    ).toThrow("Missing migrations directory for DB_EXTRA");
+  });
 
   it("rejects an artifact with the other mode or unexpected resources", () => {
     expect(() => prepareDeployment(fixture("production"), "preview")).toThrow(

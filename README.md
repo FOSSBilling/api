@@ -22,8 +22,12 @@ are installed for the build host.
 
 ```sh
 npm ci
+npm run cf-typegen
 npm run dev  # API and local S3 storage
 ```
+
+Run `npm run cf-typegen` after a fresh checkout before using an editor or running
+`tsc` directly. `npm run typecheck` generates the Worker declarations automatically.
 
 API migrations and other service-specific commands use npm's workspace option:
 

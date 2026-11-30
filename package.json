@@ -20,7 +20,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "cf-preview": "npm run cf-preview --workspace @fossbilling/api"
+    "cf-preview": "npm run cf-preview --workspace @fossbilling/api --"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -41,6 +41,11 @@ export function validatePreviewResources(
 ) {
   const production = dataResources(productionEnv);
   const preview = dataResources(previewEnv);
+  for (const [name, binding] of production) {
+    if (binding.type === "d1" && !Object.hasOwn(migrationDirectories, name)) {
+      throw new Error(`Missing migrations directory for ${name}`);
+    }
+  }
   for (const binding of Object.keys(migrationDirectories)) {
     if (production.get(binding)?.type !== "d1") {
       throw new Error(`Missing production D1 binding ${binding}`);

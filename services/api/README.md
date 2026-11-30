@@ -88,6 +88,8 @@ We use [Cloudflare D1](https://developers.cloudflare.com/d1/) and [KV](https://d
 Production B2 endpoints, bucket names, and other plaintext deployment settings
 are defined in `cloudflare.config.ts`. Store B2 credentials and production email
 settings as Cloudflare Workers secrets under **Settings > Variables and Secrets**.
+Production deploys preserve existing Worker secrets, including the MXroute
+server and username when that provider is configured.
 
 For local development, put operational values and credentials in the ignored
 `.dev.vars` file. Document variable names and placeholders, not production values.
@@ -127,10 +129,13 @@ those read permissions.
 
 ### Local Setup
 
+After `npm ci`, run `npm run cf-typegen` before opening the service in an editor
+or running `tsc` directly. It generates Worker types from `cloudflare.config.ts`
+into `.cloudflare/types/`. `npm run typecheck` generates the types automatically.
+
 1. Copy `.dev.vars.example` to `.dev.vars` and set your runtime variables and secrets:
 
-   The example lists local authentication and email settings. `npm run cf-typegen`
-   generates Worker types from `cloudflare.config.ts` into `.cloudflare/types/`.
+   The example lists local authentication and email settings.
    `development.env` supplies loopback storage defaults for `cf dev`.
 
 2. Apply migrations to the local D1 databases:
@@ -267,7 +272,7 @@ manually, authenticate with `cf auth login`, then run from the repository root:
 
 ```bash
 npm run db:migrate:all:preview --workspace @fossbilling/api
-npm run cf-preview -- --preview-name my-preview
+npm run cf-preview --workspace @fossbilling/api -- --preview-name my-preview
 ```
 
 To deploy an existing Preview artifact, build it with
