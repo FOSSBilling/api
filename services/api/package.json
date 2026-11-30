@@ -43,7 +43,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.9.2",
-    "@octokit/graphql": "9.0.5",
+    "@octokit/graphql": "9.0.6",
     "@types/semver": "7.8.0",
     "@zip.js/zip.js": "2.25.0",
     "drizzle-kit": "0.31.11",
