@@ -68,7 +68,8 @@ builds a self-contained Worker artifact, including deployment configuration and 
   `services/api/cloudflare.config.ts` for Preview builds.
   Previews have stable branch and immutable commit URLs recorded on matching PRs.
 - PR runs validate without deploying. The [Cloudflare Events workflow](.github/workflows/cloudflare-events.yml)
-  updates PR comments when a PR opens later or a run finishes, including failed attempts.
+  syncs existing preview comments when a PR opens or changes. Branch deployment
+  runs also update matching PR comments, including failed attempts.
 
 See the [API deployment setup](services/api/README.md#deployment) for GitHub environments,
 staging resource IDs, Preview secrets, migration behaviour and the Workers Builds cutover.
