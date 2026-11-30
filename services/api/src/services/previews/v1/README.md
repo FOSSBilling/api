@@ -97,8 +97,8 @@ Endpoints are not listed here. The service publishes its own contract:
   to cache it without risking handing out an already-expired URL.
 - GitHub App credentials are required for GitHub reads (shared with
   `versions/v1`); see [API configuration](../../../../README.md#github-app-authentication).
-- `DOWNLOAD_BUCKET` (R2 binding) backs `/main` - see `wrangler.jsonc` for the
-  bucket this points at and why.
+- `DOWNLOAD_BUCKET` (R2 binding) backs `/main` - see `cloudflare.config.ts` for the
+  deployment-specific bucket.
 
 ### GitHub request budgets
 
@@ -127,5 +127,4 @@ incomplete lookup. Main enrichment remains optional. These caps bound preview
 consumption, rather than guaranteeing remaining quota when other token consumers
 are busy. Raising them requires reviewing the shared token's quota allocation.
 
-The binding and SQLite class migration in `wrangler.jsonc` are required when
-deploying this change; do not deploy only the application source.
+The binding and SQLite Durable Object export are declared in `cloudflare.config.ts`.

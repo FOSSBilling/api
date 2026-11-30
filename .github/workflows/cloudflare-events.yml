@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   comment:
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@a477d29315c97bf3218f68ea61ea67967c5a0c51
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb
     with:
       operation: sync-pr-comment
       build-workflow: ci.yml

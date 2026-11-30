@@ -19,7 +19,7 @@
 -- The ordering below is load-bearing: nothing here drops a table that still
 -- has children, which is why extension_submissions is copied aside and dropped
 -- before extensions is rebuilt. Neither pragma can buy you out of this.
--- foreign_keys=OFF is a no-op inside a transaction, and wrangler wraps each
+-- foreign_keys=OFF is a no-op inside a transaction, and D1 wraps each
 -- migration file in one - an earlier version of this file opened with it,
 -- passed locally where statements run outside a transaction, and failed the
 -- first remote apply. defer_foreign_keys is not a substitute either: DROP

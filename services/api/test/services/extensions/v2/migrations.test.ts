@@ -3,7 +3,6 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { unstable_splitSqlQuery } from "wrangler";
 
 const migrationsDirectory = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -78,7 +77,7 @@ function seedSubmissionFixture(db: DatabaseSync): void {
 }
 
 // Applies the chain the way D1 does, which is not how the other tests here run
-// it: foreign keys enforced, and 0021 inside the transaction wrangler wraps
+// it: foreign keys enforced, and 0021 inside the transaction D1 wraps
 // each migration file in. That combination is what a local apply cannot see,
 // and it is what let a broken 0021 reach production.
 //
@@ -741,8 +740,7 @@ describe("Developer profile generation migration", () => {
       for (const name of migrationNames.filter(
         (candidate) => candidate < "0027"
       )) {
-        for (const statement of unstable_splitSqlQuery(migration(name)))
-          db.exec(statement);
+        db.exec(migration(name));
       }
       db.prepare(
         "INSERT INTO users(id, created_at, updated_at) VALUES (?, ?, ?)"
@@ -753,10 +751,7 @@ describe("Developer profile generation migration", () => {
         ).run(id, id);
       }
       db.exec("BEGIN");
-      for (const statement of unstable_splitSqlQuery(
-        migration("0027_bind_developer_profile_generation.sql")
-      ))
-        db.exec(statement);
+      db.exec(migration("0027_bind_developer_profile_generation.sql"));
       db.exec("COMMIT");
       const rows = db
         .prepare("SELECT * FROM developers ORDER BY id")
@@ -807,9 +802,7 @@ describe("Resource-bound migration", () => {
   it("ranks manual counter discrepancies before limiting the report", () => {
     const db = new DatabaseSync(":memory:");
     try {
-      for (const name of migrationNames)
-        for (const statement of unstable_splitSqlQuery(migration(name)))
-          db.exec(statement);
+      for (const name of migrationNames) db.exec(migration(name));
       const insert = db.prepare(
         "INSERT INTO extension_resource_usage(scope,subject,bytes) VALUES('account',?,?)"
       );
@@ -861,10 +854,7 @@ describe("Resource-bound migration", () => {
         db.prepare(
           "INSERT INTO extension_revisions(id,extension_id,developer_id,submitted_by,status,content) VALUES(?,'legacy','developer','owner','rejected',?)"
         ).run(id, content);
-      for (const statement of unstable_splitSqlQuery(
-        migration("0026_resource_bounds.sql")
-      ))
-        db.exec(statement);
+      db.exec(migration("0026_resource_bounds.sql"));
       for (const [id, content, content_readable] of records)
         expect(
           db
@@ -878,7 +868,7 @@ describe("Resource-bound migration", () => {
     }
   });
 
-  it("preserves oversized legacy content and reconciles accounting using Wrangler's SQL splitter", () => {
+  it("preserves oversized legacy content and reconciles accounting", () => {
     const db = new DatabaseSync(":memory:");
     try {
       db.exec("PRAGMA foreign_keys=ON");
@@ -897,10 +887,7 @@ describe("Resource-bound migration", () => {
         "INSERT INTO extension_revisions(id,extension_id,developer_id,submitted_by,status,content,reviewed_at) VALUES('legacy-revision','legacy','developer','owner','rejected',?,'2000-01-01')"
       ).run(content);
       db.exec("BEGIN");
-      for (const statement of unstable_splitSqlQuery(
-        migration("0026_resource_bounds.sql")
-      ))
-        db.exec(statement);
+      db.exec(migration("0026_resource_bounds.sql"));
       db.exec("COMMIT");
       expect(
         db

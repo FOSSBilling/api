@@ -14,11 +14,11 @@ const centralAlertsMigrations = await readD1Migrations(
 );
 
 export default defineConfig({
-  // Match Wrangler: use Node-capable dependencies in the Workers runtime.
+  // Use Node-capable dependencies in the Workers runtime.
   resolve: { conditions: ["workerd", "worker", "node"] },
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      config: "./cloudflare.config.ts",
       miniflare: {
         // Add test environment variables
         bindings: {
@@ -33,7 +33,7 @@ export default defineConfig({
         workers: [
           {
             // Satisfies the EXTENSIONS_FRONTEND service binding declared in
-            // wrangler.jsonc (workerd resolves it to a worker named
+            // cloudflare.config.ts (workerd resolves it to a worker named
             // "extensions"). Tests that exercise revalidation stub
             // env.EXTENSIONS_FRONTEND directly, so this stub only needs to
             // fail loudly if anything ever calls it.

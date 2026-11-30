@@ -2,7 +2,7 @@
 --
 -- drizzle-kit generate has no knowledge of migrations 0001-0013 (they
 -- predate drizzle-kit adoption in this repo and were hand-written, applied
--- via `wrangler d1 migrations apply`, with no drizzle journal of their
+-- through D1 migration tooling, with no drizzle journal of their
 -- own). The first `drizzle-kit generate` run against schema.ts therefore
 -- produced a full "CREATE TABLE ..." migration recreating every table
 -- those 13 migrations already built - every local/remote DB_EXTENSIONS
@@ -12,7 +12,7 @@
 -- This file's body was verified (see the schema-diff script referenced
 -- below) to be structurally equivalent to the cumulative effect of
 -- 0001-0013, then intentionally emptied to a no-op: applying it via
--- `wrangler d1 migrations apply` just records it as applied in Wrangler's
+-- `cf d1 migrations apply` just records it as applied in the
 -- `d1_migrations` bookkeeping table without touching the schema, bringing
 -- every environment (which already has 0001-0013 applied for real) in
 -- sync with drizzle-kit's own journal/snapshot state

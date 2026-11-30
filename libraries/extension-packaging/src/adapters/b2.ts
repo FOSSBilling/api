@@ -21,7 +21,7 @@ export function b2ObjectStore(
   };
   const origin = new URL(get("ENDPOINT"));
   const bucket = get("BUCKET");
-  // Wrangler's local R2 S3 endpoint is HTTP, path-prefixed and unversioned.
+  // The local R2 S3 endpoint is HTTP, path-prefixed and unversioned.
   const local = isLocalDevelopmentUrl(origin, getEnv("ENVIRONMENT"));
   const region = local
     ? "auto"

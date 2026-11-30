@@ -1,28 +1,39 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { URL } from "node:url";
-import { unstable_dev, type Unstable_DevWorker } from "wrangler";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { createServer, type ViteDevServer } from "vite";
 import { b2ObjectStore } from "@fossbilling/extension-packaging/adapters/b2";
 import { sha256 } from "@fossbilling/extension-packaging/checksum";
 
-let server: Unstable_DevWorker;
+let server: ViteDevServer;
+let port: number;
+const registry = mkdtempSync(join(tmpdir(), "api-dev-registry-"));
 const defaults = parseEnv(
   readFileSync(new URL("../development.env", import.meta.url), "utf8")
 );
 beforeAll(async () => {
-  server = await unstable_dev("scripts/local-storage.ts", {
-    config: "wrangler.local-storage.jsonc",
-    envFiles: ["development.env"],
-    ip: "127.0.0.1",
-    port: 0,
-    persist: false,
-    logLevel: "error",
-    experimental: { disableExperimentalWarning: true }
+  vi.stubEnv("CLOUDFLARE_DEV_REGISTRY_PATH", registry);
+  server = await createServer({
+    configFile: false,
+    mode: "development",
+    publicDir: false,
+    plugins: [cloudflare({ persistState: false, inspectorPort: false })],
+    server: { host: "127.0.0.1", port: 0, ws: false }
   });
+  await server.listen();
+  const address = server.httpServer?.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing local API port");
+  port = address.port;
 }, 30000);
 afterAll(async () => {
-  await server?.stop();
+  await server?.close();
+  vi.unstubAllEnvs();
+  rmSync(registry, { recursive: true, force: true });
 });
 
 it("shares local S3 objects between clients, serves icons and removes objects on cleanup", async () => {
@@ -33,7 +44,7 @@ it("shares local S3 objects between clients, serves icons and removes objects on
     "EXTENSION_ASSETS_PUBLIC_URL"
   ]) {
     const url = new URL(env[name] ?? "");
-    url.port = String(server.port);
+    url.port = String(port);
     env[name] = url.href;
   }
   const getEnv = (name: string) => env[name];

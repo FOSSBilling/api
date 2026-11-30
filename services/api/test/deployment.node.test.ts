@@ -1,19 +1,23 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  copyFileSync,
-  existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
-  writeFileSync,
-  symlinkSync
+  symlinkSync,
+  writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
-import { experimental_readRawConfig, type Unstable_RawConfig } from "wrangler";
-import { prepareDeployment } from "../scripts/prepare-deployment";
+import config, { migrationDirectories } from "../cloudflare.config";
+import {
+  deploymentEnv,
+  prepareDeployment,
+  validatePreviewResources,
+  type DeployTarget
+} from "../scripts/prepare-deployment";
 
 const service = fileURLToPath(new URL("../", import.meta.url));
 const folders: string[] = [];
@@ -21,207 +25,123 @@ afterEach(() => {
   for (const folder of folders.splice(0))
     rmSync(folder, { recursive: true, force: true });
 });
-function fixture(update?: (config: Unstable_RawConfig) => void) {
+
+function fixture(target: DeployTarget, env = deploymentEnv(target)) {
   const folder = mkdtempSync(join(tmpdir(), "api-deployment-"));
   folders.push(folder);
-  copyFileSync(join(service, "wrangler.jsonc"), join(folder, "wrangler.jsonc"));
-  if (update) {
-    const config = experimental_readRawConfig({
-      config: join(folder, "wrangler.jsonc")
-    }).rawConfig;
-    update(config);
-    writeFileSync(join(folder, "wrangler.jsonc"), JSON.stringify(config));
-  }
   symlinkSync(join(service, "src"), join(folder, "src"), "dir");
+  const out = join(folder, ".cloudflare/output/v1");
+  mkdirSync(join(out, "workers/default"), { recursive: true });
+  writeFileSync(
+    join(out, "config.json"),
+    JSON.stringify({
+      buildContext: { mode: target, isPreview: target === "preview" }
+    })
+  );
+  writeFileSync(
+    join(out, "workers/default/worker.config.json"),
+    JSON.stringify({ env })
+  );
   return folder;
 }
-const read = (folder: string, file: string) =>
-  JSON.parse(readFileSync(join(folder, "dist", file), "utf8"));
+
+const production = deploymentEnv("production");
+const preview = deploymentEnv("preview");
 
 describe("API deployment artifact", () => {
-  it("keeps production and Preview targets separate and packages the exact SQL used by both", () => {
-    const folder = fixture();
-    const source: Unstable_RawConfig = experimental_readRawConfig({
-      config: join(folder, "wrangler.jsonc")
-    }).rawConfig;
-    prepareDeployment(folder);
-    const artifact = read(folder, "wrangler.json");
-    expect(artifact.main).toBe("index.js");
-    expect(artifact.no_bundle).toBe(true);
-    expect(
-      artifact.d1_databases.map((db: { database_id: string }) => db.database_id)
-    ).toEqual(source.d1_databases!.map((db) => db.database_id));
-    expect(
-      artifact.previews.d1_databases.map(
-        (db: { binding: string; database_id: string }) => [
-          db.binding,
-          db.database_id
-        ]
-      )
-    ).toEqual(
-      source.previews!.d1_databases!.map((db) => [db.binding, db.database_id])
-    );
-    expect(
-      read(folder, "wrangler.preview-migrations.json").d1_databases
-    ).toEqual(artifact.previews.d1_databases);
-    expect(artifact.previews.kv_namespaces).toEqual(
-      source.previews!.kv_namespaces
-    );
-    expect(artifact.previews.r2_buckets).toEqual(source.previews!.r2_buckets);
-    expect(artifact.previews.services).toEqual([]);
-    expect(artifact.services).toEqual(source.services);
-    expect(artifact.previews.vars.EXTENSIONS_FRONTEND_URL).toBe(
+  it("uses separate production and Preview bindings", () => {
+    expect(() => validatePreviewResources(production, preview)).not.toThrow();
+    const prodWorker = config({ isPreview: false, mode: "production" }).worker;
+    const previewWorker = config({ isPreview: true, mode: "preview" }).worker;
+    expect(prodWorker.triggers).toContainEqual({
+      type: "scheduled",
+      schedule: "0 * * * *"
+    });
+    expect(previewWorker.triggers).toEqual([]);
+    expect(previewWorker.exports).toEqual(prodWorker.exports);
+    expect(preview.PACKAGE_DISPATCHER).toEqual(production.PACKAGE_DISPATCHER);
+    expect(preview.PACKAGE_IMAGES).toEqual(production.PACKAGE_IMAGES);
+    expect(production.EXTENSIONS_FRONTEND).toMatchObject({
+      type: "worker",
+      worker: "extensions"
+    });
+    expect(preview.EXTENSIONS_FRONTEND).toBeUndefined();
+    expect(preview.EXTENSIONS_FRONTEND_URL?.value).toBe(
       "https://staging-extensions.fossbilling.workers.dev"
     );
-    expect(artifact.previews.vars.EXTENSION_PACKAGES_MODE).toBe("disabled");
-    const dispatcherBinding = {
-      name: "PACKAGE_DISPATCHER",
-      class_name: "PreviewPackageDispatcher"
-    };
-    expect(artifact.durable_objects.bindings).toContainEqual(dispatcherBinding);
-    expect(artifact.previews.durable_objects.bindings).toContainEqual(
-      dispatcherBinding
+    expect(preview.EXTENSION_PACKAGES_MODE.value).toBe("disabled");
+    expect(production.LOCAL_PACKAGES).toBeUndefined();
+    expect(preview.LOCAL_ASSETS).toBeUndefined();
+  });
+
+  it.each(["production", "preview"] as const)(
+    "packages the exact %s SQL",
+    (target) => {
+      const folder = fixture(target);
+      prepareDeployment(folder, target);
+      for (const [binding, dir] of Object.entries(migrationDirectories)) {
+        const source = join(service, dir);
+        const packaged = join(folder, ".cloudflare/output/migrations", binding);
+        const sql = readdirSync(source)
+          .filter((name) => name.endsWith(".sql"))
+          .sort();
+        expect(readdirSync(packaged).sort()).toEqual(sql);
+        for (const name of sql) {
+          expect(readFileSync(join(packaged, name))).toEqual(
+            readFileSync(join(source, name))
+          );
+        }
+      }
+    }
+  );
+
+  it("rejects an artifact with the other mode or unexpected resources", () => {
+    expect(() => prepareDeployment(fixture("production"), "preview")).toThrow(
+      "Build Output does not target preview"
     );
-    expect(artifact.migrations).toContainEqual({
-      tag: "preview-package-dispatcher-v1",
-      new_sqlite_classes: ["PreviewPackageDispatcher"]
+    const wrong = fixture("preview", {
+      ...preview,
+      DB_EXTENSIONS: production.DB_EXTENSIONS
     });
-    expect(artifact.previews.queues).toBeUndefined();
-    expect(artifact.queues).toBeUndefined();
-    for (const database of source.d1_databases!) {
-      const packaged = artifact.d1_databases.find(
-        (db: { binding: string }) => db.binding === database.binding
-      );
-      const preview = artifact.previews.d1_databases.find(
-        (db: { binding: string }) => db.binding === database.binding
-      );
-      expect(preview.migrations_dir).toBe(packaged.migrations_dir);
-      const original = join(service, database.migrations_dir!);
-      const copied = join(folder, "dist", packaged.migrations_dir);
-      const sql = readdirSync(original)
-        .filter((name) => name.endsWith(".sql"))
-        .sort();
-      expect(readdirSync(copied).sort()).toEqual(sql);
-      for (const name of sql)
-        expect(readFileSync(join(copied, name))).toEqual(
-          readFileSync(join(original, name))
-        );
-    }
-    // Rebuilding after a binding change must replace the previous migration target.
-    source.previews!.d1_databases![0].database_id =
-      "11111111-1111-4111-8111-111111111111";
-    writeFileSync(join(folder, "wrangler.jsonc"), JSON.stringify(source));
-    prepareDeployment(folder);
-    expect(
-      read(folder, "wrangler.preview-migrations.json").d1_databases[0]
-        .database_id
-    ).toBe(source.previews!.d1_databases![0].database_id);
+    expect(() => prepareDeployment(wrong, "preview")).toThrow(
+      "Build Output resource bindings do not match preview configuration"
+    );
   });
 
-  it("rejects production resources and duplicated staging IDs before writing an artifact", () => {
-    const overrides: ((config: Unstable_RawConfig) => void)[] = [
-      (config) => {
-        config.previews!.d1_databases![0].database_id =
-          config.d1_databases![0].database_id;
+  it("rejects production and duplicate staging resources", () => {
+    for (const overrides of [
+      { DB_CENTRAL_ALERTS: production.DB_CENTRAL_ALERTS },
+      {
+        DB_CENTRAL_ALERTS: {
+          ...preview.DB_CENTRAL_ALERTS,
+          id: production.DB_CENTRAL_ALERTS.id?.toUpperCase()
+        }
       },
-      (config) => {
-        config.previews!.d1_databases![0].database_id =
-          config.d1_databases![0].database_id!.toUpperCase();
-      },
-      (config) => {
-        config.previews!.d1_databases![0].database_id =
-          config.previews!.d1_databases![1].database_id;
-      },
-      (config) => {
-        config.previews!.kv_namespaces![0].id = config.kv_namespaces![0].id;
-      },
-      (config) => {
-        config.previews!.kv_namespaces![1].id = config.kv_namespaces![1].id;
-      },
-      (config) => {
-        config.previews!.r2_buckets![0].bucket_name =
-          config.r2_buckets![0].bucket_name;
-      },
-      (config) => {
-        config.previews!.kv_namespaces![0].id =
-          config.previews!.kv_namespaces![1].id;
-      }
-    ];
-    for (const override of overrides) {
-      const folder = fixture(override);
-      expect(() => prepareDeployment(folder)).toThrow(
-        "Preview resources must use distinct non-production resources"
-      );
-      expect(existsSync(join(folder, "dist/wrangler.json"))).toBe(false);
-      expect(
-        existsSync(join(folder, "dist/wrangler.preview-migrations.json"))
-      ).toBe(false);
+      { DB_CENTRAL_ALERTS: preview.DB_EXTENSIONS },
+      { AUTH_KV: production.AUTH_KV },
+      { AUTH_KV: preview.CACHE_KV },
+      { DOWNLOAD_BUCKET: production.DOWNLOAD_BUCKET }
+    ]) {
+      expect(() =>
+        validatePreviewResources(production, { ...preview, ...overrides })
+      ).toThrow("Preview resources must use distinct non-production resources");
     }
   });
 
-  it("rejects missing, malformed, duplicated and unknown Preview bindings", () => {
-    const overrides: ((config: Unstable_RawConfig) => void)[] = [
-      (config) => {
-        delete config.previews;
-      },
-      (config) => {
-        delete config.previews!.kv_namespaces;
-      },
-      (config) => {
-        config.previews!.d1_databases!.pop();
-      },
-      (config) => {
-        config.previews!.kv_namespaces = [];
-      },
-      (config) => {
-        config.previews!.r2_buckets = [];
-      },
-      (config) => {
-        config.previews!.d1_databases![0].database_id = "invalid";
-      },
-      (config) => {
-        config.previews!.kv_namespaces![0].id = "invalid";
-      },
-      (config) => {
-        config.previews!.r2_buckets![0].bucket_name = "";
-      },
-      (config) => {
-        config.previews!.d1_databases!.push({
-          ...config.previews!.d1_databases![0]
-        });
-      },
-      (config) => {
-        config.previews!.d1_databases!.push({
-          binding: "UNKNOWN",
-          database_id: "11111111-1111-4111-8111-111111111111"
-        });
-      },
-      (config) => {
-        config.previews!.kv_namespaces!.push({
-          binding: "UNKNOWN",
-          id: "a".repeat(32)
-        });
-      },
-      (config) => {
-        config.previews!.r2_buckets!.push({
-          binding: "UNKNOWN",
-          bucket_name: "extra-preview-bucket"
-        });
-      },
-      (config) => {
-        config.previews!.d1_databases![0].binding = "UNKNOWN";
-      },
-      (config) => {
-        config.previews!.kv_namespaces![0].binding = "UNKNOWN";
-      },
-      (config) => {
-        config.previews!.r2_buckets![0].binding = "UNKNOWN";
-      }
-    ];
-    for (const override of overrides) {
-      const folder = fixture(override);
-      expect(() => prepareDeployment(folder)).toThrow();
-      expect(existsSync(join(folder, "dist"))).toBe(false);
+  it("rejects missing, malformed and unexpected Preview bindings", () => {
+    for (const overrides of [
+      { DB_CENTRAL_ALERTS: undefined },
+      { CACHE_KV: undefined },
+      { DOWNLOAD_BUCKET: undefined },
+      { DB_CENTRAL_ALERTS: { ...preview.DB_CENTRAL_ALERTS, id: "invalid" } },
+      { CACHE_KV: { ...preview.CACHE_KV, id: "invalid" } },
+      { DOWNLOAD_BUCKET: { ...preview.DOWNLOAD_BUCKET, name: "" } },
+      { DB_CENTRAL_ALERTS: preview.CACHE_KV },
+      { UNKNOWN: preview.DB_EXTENSIONS }
+    ]) {
+      expect(() =>
+        validatePreviewResources(production, { ...preview, ...overrides })
+      ).toThrow();
     }
   });
 });

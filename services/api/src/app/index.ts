@@ -110,8 +110,8 @@ export default {
   }
 };
 
-// wrangler's main module must export the Durable Object classes bound in
-// wrangler.jsonc; the implementation lives with the previews service, which
+// The Worker entry point must export the Durable Object classes declared in
+// cloudflare.config.ts; the implementation lives with the previews service, which
 // owns its rate-limit policy.
 export { PreviewGitHubBudget } from "../services/previews/v1/budget";
 export { PreviewPackageDispatcher } from "../lib/adapters/cloudflare/package-dispatcher";

@@ -43,7 +43,7 @@ npm run format:check
 npm run lint
 npm run typecheck
 npm test
-npm run build:api  # Wrangler dry run
+npm run build:api  # build the production artifact locally
 ```
 
 Each workspace owns its tests and type checking. The root test and type-check
@@ -58,7 +58,7 @@ builds a self-contained Worker artifact, including deployment configuration and 
 
 - Pushes to `main` migrate production D1 and deploy the tested artifact.
 - Other branch pushes migrate staging D1 and deploy Previews using the bindings in
-  `services/api/wrangler.jsonc` under `previews`.
+  `services/api/cloudflare.config.ts` for Preview builds.
   Previews have stable branch and immutable commit URLs recorded on matching PRs.
 - PR runs validate without deploying. The [Cloudflare Events workflow](.github/workflows/cloudflare-events.yml)
   updates PR comments when a PR opens later or a run finishes, including failed attempts.
@@ -66,7 +66,7 @@ builds a self-contained Worker artifact, including deployment configuration and 
 See the [API deployment setup](services/api/README.md#deployment) for GitHub environments,
 staging resource IDs, Preview secrets, migration behaviour and the Workers Builds cutover.
 All API production and Preview deployments require validation, the API build and
-migrations to succeed. [services/api/wrangler.jsonc](services/api/wrangler.jsonc)
+migrations to succeed. [services/api/cloudflare.config.ts](services/api/cloudflare.config.ts)
 sets `EXTENSION_PACKAGES_MODE` to `enabled` for production and `disabled` for
 Previews. Complete the [production prerequisites](services/api/src/services/extensions/v2/PACKAGING.md#before-enabling-production)
 before merging an enablement change.
