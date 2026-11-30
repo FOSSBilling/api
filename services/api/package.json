@@ -5,8 +5,8 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
-    "cf-typegen": "cf workers types",
     "cf-deploy": "npm run db:migrate:all:remote && cf deploy --mode production",
+    "cf-preview": "cf previews deploy --mode preview",
     "dev": "cf dev --mode development",
     "db:generate:extensions": "drizzle-kit generate --config drizzle.extensions.config.ts",
     "db:generate:central-alerts": "drizzle-kit generate --config drizzle.central-alerts.config.ts",
@@ -19,10 +19,9 @@
     "test": "npm run test:workers && npm run test:node",
     "test:node": "vitest run --config vitest.node.config.ts",
     "test:coverage": "vitest run --coverage",
-    "typecheck": "npm run cf-typegen && tsc --noEmit",
+    "typecheck": "cf workers types && tsc --noEmit",
     "test:workers": "vitest run",
     "build": "node scripts/prepare-deployment.ts",
-    "cf-preview": "cf previews deploy --mode preview",
     "db:migrate:all:preview": "node scripts/migrate-d1.ts preview",
     "build:preview": "node scripts/prepare-deployment.ts preview"
   },
