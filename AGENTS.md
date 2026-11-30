@@ -9,7 +9,7 @@ reusable libraries live under `libraries/`. Service-specific instructions live i
 - Declare runtime dependencies in the workspace that uses them. Shared development tools are at the root.
 - Preserve the API's existing feature structure inside `services/api/src/services/`.
 - Keep provider entry points thin; domain and processing logic should remain portable.
-- Local secrets and runtime state belong beside their service (`.dev.vars`, `.wrangler/`). Never commit credentials.
+- Local secrets and runtime state belong beside their service (`.dev.vars`, `.cloudflare/`). Never commit credentials.
 - Run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build:api` before submitting changes.
-- `npm run build:api` is a local dry run. `npm run cf-deploy` applies remote migrations and deploys production.
+- `npm run build:api` builds and checks an artifact locally. `npm run cf-deploy` applies remote migrations and deploys production.
 - Keep commits focused and use short imperative subjects. PRs should explain behaviour, validation and any deployment setup required.

@@ -5,24 +5,25 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings --env-file .dev.vars.example",
-    "cf-deploy": "npm run db:migrate:all:remote && node scripts/wrangler.ts deploy --minify",
-    "dev": "node scripts/wrangler.ts dev --infer-origin-from-routes=false --config wrangler.jsonc --config wrangler.local-storage.jsonc --env-file .dev.vars --env-file development.env",
+    "cf-deploy": "npm run db:migrate:all:remote && cf deploy --mode production",
+    "cf-preview": "cf previews deploy --mode preview",
+    "dev": "cf dev --mode development",
     "db:generate:extensions": "drizzle-kit generate --config drizzle.extensions.config.ts",
     "db:generate:central-alerts": "drizzle-kit generate --config drizzle.central-alerts.config.ts",
-    "db:migrate:extensions-v2:local": "wrangler d1 migrations apply DB_EXTENSIONS --local",
-    "db:migrate:extensions-v2:remote": "wrangler d1 migrations apply DB_EXTENSIONS --remote",
-    "db:migrate:central-alerts:local": "wrangler d1 migrations apply DB_CENTRAL_ALERTS --local",
-    "db:migrate:central-alerts:remote": "wrangler d1 migrations apply DB_CENTRAL_ALERTS --remote",
-    "db:migrate:all:local": "npm run db:migrate:extensions-v2:local && npm run db:migrate:central-alerts:local",
-    "db:migrate:all:remote": "npm run db:migrate:extensions-v2:remote && npm run db:migrate:central-alerts:remote",
+    "db:migrate:extensions-v2:local": "node scripts/migrate-d1.ts local DB_EXTENSIONS",
+    "db:migrate:extensions-v2:remote": "node scripts/migrate-d1.ts production DB_EXTENSIONS",
+    "db:migrate:central-alerts:local": "node scripts/migrate-d1.ts local DB_CENTRAL_ALERTS",
+    "db:migrate:central-alerts:remote": "node scripts/migrate-d1.ts production DB_CENTRAL_ALERTS",
+    "db:migrate:all:local": "node scripts/migrate-d1.ts local",
+    "db:migrate:all:remote": "node scripts/migrate-d1.ts production",
     "test": "npm run test:workers && npm run test:node",
     "test:node": "vitest run --config vitest.node.config.ts",
     "test:coverage": "vitest run --coverage",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "cf workers types && tsc --noEmit",
     "test:workers": "vitest run",
-    "build": "node scripts/wrangler.ts deploy --dry-run --outdir dist --minify && node scripts/prepare-deployment.ts",
-    "cf-preview": "wrangler preview --config dist/wrangler.json"
+    "build": "node scripts/prepare-deployment.ts",
+    "db:migrate:all:preview": "node scripts/migrate-d1.ts preview",
+    "build:preview": "node scripts/prepare-deployment.ts preview"
   },
   "dependencies": {
     "@fossbilling/extension-packaging": "*",
@@ -42,11 +43,13 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.5",
     "@cloudflare/vitest-plugin": "1.9.2",
     "@octokit/graphql": "9.0.6",
     "@types/semver": "7.8.0",
     "@zip.js/zip.js": "2.25.0",
+    "cf": "1.0.0-rc.6",
     "drizzle-kit": "0.31.11",
-    "wrangler": "4.168.0"
+    "vite": "8.3.8"
   }
 }

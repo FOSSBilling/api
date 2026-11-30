@@ -7,8 +7,8 @@ import {
   check
 } from "drizzle-orm/sqlite-core";
 
-// Historically bootstrapped via `wrangler d1 execute --file` against a
-// hand-written init.sql, not wrangler's migrations mechanism. This schema
+// Historically bootstrapped by executing a hand-written init.sql directly,
+// before adopting tracked D1 migrations. This schema
 // is the baseline for adopting drizzle-kit-managed migrations for
 // DB_CENTRAL_ALERTS - see db/migrations/0000_create_central_alerts.sql.
 //

@@ -77,7 +77,7 @@ We use [Cloudflare D1](https://developers.cloudflare.com/d1/) and [KV](https://d
   Migrations are owned by extensions v2 and applied only from this repository — see [its README](src/services/extensions/v2/README.md#database) for the migration and adoption procedure.
 - **KV Namespace** (`CACHE_KV`): Caches GitHub API responses so we don't hit rate limits.
 - **KV Namespace** (`AUTH_KV`): Stores the `UPDATE_TOKEN` value for `/versions/v1/update`.
-- **R2 Bucket** (`DOWNLOAD_BUCKET`): Shared by versions, previews, and stats for release/preview zips — see [`src/services/previews/v1/README.md`](src/services/previews/v1/README.md) and the comment in `wrangler.jsonc` for which bucket this points at and why.
+- **R2 Bucket** (`DOWNLOAD_BUCKET`): Shared by versions, previews, and stats for release/preview zips — see [`src/services/previews/v1/README.md`](src/services/previews/v1/README.md) and `cloudflare.config.ts` for the bucket used by each deployment.
 - **Durable Object** (`PREVIEW_GITHUB_BUDGET`): Token bucket limiting previews GitHub calls. Policy lives in `src/services/previews/v1/budget.ts`.
 - **Rate limiters** (`EXTENSION_WRITE_RATE_LIMITER`, `PROFILE_CREATION_RATE_LIMITER`): Edge pacing for extension writes and profile creation. Durable quotas are enforced in D1; see [extensions v2 README](src/services/extensions/v2/README.md#limits-and-budgets).
 - **Service binding** (`EXTENSIONS_FRONTEND`): Production-only private binding to the Extensions site Worker, used to purge cached extension pages after mutations. Previews use HTTP instead (see `EXTENSIONS_FRONTEND_URL` below).
@@ -85,12 +85,11 @@ We use [Cloudflare D1](https://developers.cloudflare.com/d1/) and [KV](https://d
 
 ### Environment Variables
 
-Production B2 connection details and email server/username are managed in the
-Worker dashboard under **Settings > Variables and Secrets** as runtime variables.
-Credentials are stored as secrets. Build environment variables do not configure
-the running Worker. `keep_vars: true` preserves dashboard-managed variables on
-Wrangler deployments; keep their values out of the committed `vars` map and docs.
-Public URLs and deployment controls remain in `wrangler.jsonc`.
+Production B2 endpoints, bucket names, and other plaintext deployment settings
+are defined in `cloudflare.config.ts`. Store B2 credentials and production email
+settings as Cloudflare Workers secrets under **Settings > Variables and Secrets**.
+Production deploys preserve existing Worker secrets, including the MXroute
+server and username when that provider is configured.
 
 For local development, put operational values and credentials in the ignored
 `.dev.vars` file. Document variable names and placeholders, not production values.
@@ -102,14 +101,14 @@ Package storage configuration is listed in [PACKAGING.md](src/services/extension
 - `ASSERTION_SIGNING_SECRET`: Shared HMAC secret used to verify the short-lived bearer assertions minted by the Extensions site. Configure the same value in both Workers; it is never sent to clients.
 - `ASSERTION_SIGNING_SECRET_PREVIOUS`: Optional previous HMAC secret accepted during a signing-key rotation.
 - `EXTENSIONS_REVALIDATE_SECRET`: Bearer token used for the Extensions site's `POST /api/revalidate`, sent through the `EXTENSIONS_FRONTEND` service binding in production or over HTTP in Previews. Configure the same value in the API and its target directory deployment; it is never sent to browser clients.
-- `EXTENSIONS_FRONTEND_URL`: Preview directory origin used for HTTP cache invalidation when there is no `EXTENSIONS_FRONTEND` service binding. Set in `wrangler.jsonc` to the named staging directory Preview; generated Preview deployments omit the production binding.
-- `EXTENSIONS_EMAIL_PROVIDER`: Production secret managed in the Worker dashboard. Local development sets `disabled` in `.dev.vars`; Previews set `disabled` in `wrangler.jsonc`. Use `mxroute` or `resend` to send moderator notification emails, or unset/`disabled` to skip sending.
+- `EXTENSIONS_FRONTEND_URL`: Directory origin used for HTTP cache invalidation when there is no `EXTENSIONS_FRONTEND` service binding. Previews use the staging directory origin from `cloudflare.config.ts`. Set this in `.dev.vars` to reach a local Extensions Worker.
+- `EXTENSIONS_EMAIL_PROVIDER`: Production secret managed in the Worker dashboard. Local development and Previews skip sending. Use `mxroute` or `resend` to send moderator notification emails in production, or unset/`disabled` to skip sending.
 - `EXTENSIONS_EMAIL_FROM`: Sender address for notification emails (default `noreply@fossbilling.org`).
 - `EXTENSIONS_EMAIL_REPLY_TO`: Optional Reply-To address for a monitored inbox. Omit when unset (no Reply-To header is sent) — notification emails do not invite replies.
 - `EXTENSIONS_EMAIL_SERVER`, `EXTENSIONS_EMAIL_USERNAME`: Mail server and login used by the MXroute adapter. Required for `mxroute`; unused by `resend`.
 - `EXTENSIONS_EMAIL_PASSWORD`: Secret containing the mailbox password for `mxroute` or API key for `resend`.
 - `EXTENSIONS_RETENTION_MODE`: `dry-run` (report only) or `compact` (prune old revision bodies). See [extensions v2 README](src/services/extensions/v2/README.md#revisions-and-retention).
-- `M2M_ISSUER`, `M2M_JWKS_URL`, `M2M_AUDIENCE`: Issuer, JWKS endpoint, and expected audience for machine-to-machine access tokens minted by the central auth service (`FOSSBilling/auth`). Defaults live in `wrangler.jsonc`; preview environments need them pointed at the issuing preview. See [extensions v2 README](src/services/extensions/v2/README.md#machine-publishing).
+- `M2M_ISSUER`, `M2M_JWKS_URL`, `M2M_AUDIENCE`: Issuer, JWKS endpoint, and expected audience for machine-to-machine access tokens minted by the central auth service (`FOSSBilling/auth`). Production values live in `cloudflare.config.ts`; preview environments need them pointed at the issuing preview. See [extensions v2 README](src/services/extensions/v2/README.md#machine-publishing).
 
 The extension-specific settings apply to extensions v2; Versions, Previews and
 Stats also use the GitHub App credentials. For the assertion format and the rotation procedure, see [its README](src/services/extensions/v2/README.md#authentication).
@@ -130,10 +129,18 @@ those read permissions.
 
 ### Local Setup
 
-1. Copy `.dev.vars.example` to `.dev.vars` and set your runtime variables and secrets:
+After `npm ci`, run `npm exec -- cf workers types` before opening the service in
+an editor or running `tsc` directly. It generates Worker types from `cloudflare.config.ts`
+into `.cloudflare/types/`. `npm run typecheck` generates the types automatically.
 
-   The example contains placeholders only. `cf-typegen` uses it to generate stable
-   binding types without reading local credentials.
+1. Copy `.dev.vars.example` to `.dev.vars`. The example includes the loopback
+   storage settings for `cf dev` and placeholders for local authentication.
+
+   If you already have a `.dev.vars` file, replace its package and asset storage
+   settings with the local values from the example. Keep your authentication
+   credentials. Local machine publishing requires all three `M2M_*` values.
+   Use the example values for the central auth service, or set the issuer, JWKS
+   URL, and audience for your local setup.
 
 2. Apply migrations to the local D1 databases:
 
@@ -144,7 +151,8 @@ those read permissions.
 3. (Optional) Store an update token in KV for `/versions/v1/update`:
 
    ```bash
-   npx wrangler kv:key put --binding AUTH_KV UPDATE_TOKEN "dev-secret" --local
+   npx cf kv keys put UPDATE_TOKEN --local \
+     --namespace-id 2750aba268824ff28fc8171cc75f4215 --body "dev-secret"
    ```
 
 4. Spin up the dev server:
@@ -153,7 +161,7 @@ those read permissions.
    npm run dev
    ```
 
-You can now hit endpoints at `http://localhost:8787`.
+You can now hit endpoints at `http://127.0.0.1:8787`.
 
 ### Testing
 
@@ -178,15 +186,15 @@ from [FOSSBilling/.workflows](https://github.com/FOSSBilling/.workflows), matchi
 Validation and artifact builds run on branch pushes and PRs. A push can deploy only
 after workspace validation, the build and D1 migrations succeed. `main` targets
 production; other branches target Previews using the resource bindings in
-`wrangler.jsonc` under `previews`. The configured PR jobs, including forks,
+`cloudflare.config.ts` when `isPreview` is true. The configured PR jobs, including forks,
 run validation and build checks without forwarding deployment credentials or
 applying remote migrations.
 
-The artifact contains the compiled API, its deployment configuration, and SQL migrations.
-Deployment uses the same Node version as the build and does not rebuild the Worker.
-Production migrations use its production bindings. Preview migrations use its generated
-`wrangler.preview-migrations.json`, derived from the same bindings used by the Preview.
-Migration jobs serialize access to the shared staging databases.
+Each artifact contains a Worker bundle, its Cloudflare Build Output configuration,
+and SQL migrations. Deploy jobs use the prebuilt artifact. Migration jobs read
+the D1 UUIDs from that same artifact, check them against `cloudflare.config.ts`,
+and apply the packaged SQL. Preview and staging migrations serialize access to the
+shared staging databases.
 
 #### Deployment setup
 
@@ -204,7 +212,7 @@ Migration jobs serialize access to the shared staging databases.
    The token needs `Individual Workers Editor` for `api`,
    `Workers Routes Write` for its zone, and `D1 Read` and `D1 Write` for migrations.
    Also grant `Workers Content Read-Only` at the Workers product scope in the
-   FOSSBilling account: Wrangler's configuration comparison after dashboard edits
+   FOSSBilling account. The Cloudflare CLI's deployment configuration check
    reads account-level Custom Domain metadata, which does not support per-Worker
    roles. This grants read access to Worker source and configuration across the
    account.
@@ -217,20 +225,19 @@ Migration jobs serialize access to the shared staging databases.
    different access policy, not a requirement of this trusted-maintainer setup.
 
 2. Configure staging D1 databases, KV namespaces and a download bucket in
-   `wrangler.jsonc` under `previews.d1_databases`, `previews.kv_namespaces` and
-   `previews.r2_buckets`. The checked-in identifiers point to the shared staging
+   the Preview branch of `cloudflare.config.ts`. The checked-in identifiers point to the shared staging
    resources. These identifiers are not credentials.
 
    The build rejects production resources, duplicate staging IDs, missing bindings
-   and malformed identifiers. Previews share staging D1/KV/R2 data. D1 migration
-   paths come from the corresponding production binding.
+   and malformed identifiers. Previews share staging D1/KV/R2 data. Both targets apply the same D1 migration directories, listed
+   in `cloudflare.config.ts`.
 
 3. Configure Preview runtime secrets in the API Worker's **Previews Base** settings.
    Use separate assertion-signing and revalidation secrets, matching both with
    the directory's named `staging` Preview. Set all three `GITHUB_APP_*` values,
    selecting the preview private key (see [GitHub App authentication](#github-app-authentication)). Set M2M issuer,
-   JWKS and audience variables there when using a separate test issuer. Operational
-   production variables and secrets remain dashboard-managed with `keep_vars: true`.
+   JWKS and audience variables there when using a separate test issuer. Production
+   secrets are managed on the Worker.
 4. Configure required checks for the validation/build jobs, then disable the
    API's Cloudflare Workers Builds Git integration to avoid duplicate deployments.
 
@@ -244,30 +251,36 @@ private frontend service binding. The fixed API `staging` Preview at
 `https://staging-api.fossbilling.workers.dev` is refreshed on pushes to `main`, after
 validation and the artifact build. Its job applies staging migrations, deploys the
 named API Preview from the artifact, then checks the
-public extensions endpoint using the Preview URL returned by Wrangler.
+public extensions endpoint using the Preview URL returned by `cf previews deploy`.
 Here `staging` is a named Preview, not a Git branch; its source is `main`.
 Register the directory's staging OAuth callback with the dedicated preview client
 before testing sign-in.
 
 The Preview API uses a Durable Object alarm for package jobs. Each Preview has
 its own dispatcher and job scope in the shared staging database. Package routes
-default to `EXTENSION_PACKAGES_MODE=disabled` under `previews.vars` in `wrangler.jsonc`.
+default to `EXTENSION_PACKAGES_MODE=disabled` in the Preview configuration.
 Preview notification email is disabled.
 See [packaging setup](src/services/extensions/v2/PACKAGING.md)
 and [Cloudflare's Preview resource behaviour](https://developers.cloudflare.com/workers/previews/resources/).
 
 The [Cloudflare Events workflow](../../.github/workflows/cloudflare-events.yml) runs the
 trusted shared comment handler on workflow completion and PR events. It reads deployment
-metadata without checking out or executing PR code. Both workflows use a shared workflow
-commit that supports Wrangler. Update the pinned commit manually when the API moves to `cf`.
+metadata without checking out or executing PR code. Both workflows pin the same
+revision of the shared Cloudflare CLI workflow.
 
 #### Local deployment commands
 
-From the repository root, `npm run build:api` validates the bundle and prepares the
-artifact without remote writes. The artifact always includes the Preview bindings
-from `wrangler.jsonc` and their generated migration configuration. Apply staging
-migrations using `services/api/dist/wrangler.preview-migrations.json` before running
-`npm run cf-preview`; CI performs those steps automatically.
+From the repository root, `npm run build:api` builds the production artifact into
+`services/api/.cloudflare/output/` without remote writes. To deploy a Preview
+manually, authenticate with `cf auth login`, then run from the repository root:
 
-`npm run cf-deploy` remains a deliberate manual production command. It applies remote
-migrations and deploys the API and its Durable Objects through Wrangler.
+```bash
+npm run db:migrate:all:preview --workspace @fossbilling/api
+npm run cf-preview --workspace @fossbilling/api -- --preview-name my-preview
+```
+
+To deploy an existing Preview artifact, build it with
+`npm run build:preview --workspace @fossbilling/api` first and pass `--prebuilt`
+alongside `--preview-name`. CI prepares and migrates the matching artifact
+automatically. `npm run cf-deploy` applies remote production migrations and
+deploys the API and its Durable Objects with `cf deploy`.

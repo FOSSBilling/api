@@ -1,39 +1,59 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { URL } from "node:url";
-import { unstable_dev, type Unstable_DevWorker } from "wrangler";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { createServer, type ViteDevServer } from "vite";
 import { b2ObjectStore } from "@fossbilling/extension-packaging/adapters/b2";
 import { sha256 } from "@fossbilling/extension-packaging/checksum";
 
-let server: Unstable_DevWorker;
-const defaults = parseEnv(
-  readFileSync(new URL("../development.env", import.meta.url), "utf8")
-);
+let server: ViteDevServer;
+let port: number;
+const fixture = mkdtempSync(join(tmpdir(), "api-local-storage-"));
+const example = new URL("../.dev.vars.example", import.meta.url);
+const defaults = parseEnv(readFileSync(example, "utf8"));
 beforeAll(async () => {
-  server = await unstable_dev("scripts/local-storage.ts", {
-    config: "wrangler.local-storage.jsonc",
-    envFiles: ["development.env"],
-    ip: "127.0.0.1",
-    port: 0,
-    persist: false,
-    logLevel: "error",
-    experimental: { disableExperimentalWarning: true }
+  copyFileSync(example, join(fixture, ".dev.vars"));
+  vi.stubEnv("CLOUDFLARE_DEV_REGISTRY_PATH", join(fixture, "registry"));
+  server = await createServer({
+    configFile: false,
+    mode: "development",
+    envDir: fixture,
+    publicDir: false,
+    plugins: [cloudflare({ persistState: false, inspectorPort: false })],
+    server: { host: "127.0.0.1", port: 0, ws: false }
   });
+  await server.listen();
+  const address = server.httpServer?.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing local API port");
+  port = address.port;
 }, 30000);
 afterAll(async () => {
-  await server?.stop();
+  await server?.close();
+  vi.unstubAllEnvs();
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+it("loads the local package settings from .dev.vars in the Worker", async () => {
+  const response = await fetch(
+    `http://127.0.0.1:${port}/extensions/v2/packaging-jobs/${crypto.randomUUID()}`
+  );
+  // A missing or invalid storage binding returns 503 before authentication.
+  expect(response.status).toBe(401);
 });
 
 it("shares local S3 objects between clients, serves icons and removes objects on cleanup", async () => {
-  const env = { ...defaults };
+  const env: NodeJS.ProcessEnv = { ...defaults, ENVIRONMENT: "development" };
   for (const name of [
     "EXTENSION_PACKAGES_S3_ENDPOINT",
     "EXTENSION_ASSETS_S3_ENDPOINT",
     "EXTENSION_ASSETS_PUBLIC_URL"
   ]) {
     const url = new URL(env[name] ?? "");
-    url.port = String(server.port);
+    url.port = String(port);
     env[name] = url.href;
   }
   const getEnv = (name: string) => env[name];

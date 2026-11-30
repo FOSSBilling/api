@@ -21,11 +21,12 @@ export function createCloudflareBindings(
       env as unknown as Record<string, unknown>
     );
     const frontendUrl = environment.get("EXTENSIONS_FRONTEND_URL");
+    const frontend = env.EXTENSIONS_FRONTEND;
     bindings = {
-      services: env.EXTENSIONS_FRONTEND
+      services: frontend
         ? {
             EXTENSIONS_FRONTEND: (request) =>
-              env.EXTENSIONS_FRONTEND.fetch(request)
+              (env.EXTENSIONS_FRONTEND ?? frontend).fetch(request)
           }
         : frontendUrl
           ? {

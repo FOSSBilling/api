@@ -8,11 +8,11 @@
     "libraries/*"
   ],
   "engines": {
-    "node": ">=24"
+    "node": "^26.12.0"
   },
   "scripts": {
     "dev": "npm run dev --workspace @fossbilling/api",
-    "cf-typegen": "npm run cf-typegen --workspace @fossbilling/api",
+    "cf-typegen": "npm exec --workspace @fossbilling/api -- cf workers types",
     "cf-deploy": "npm run cf-deploy --workspace @fossbilling/api",
     "build:api": "npm run build --workspace @fossbilling/api",
     "test": "npm test --workspaces",
@@ -20,7 +20,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "cf-preview": "npm run cf-preview --workspace @fossbilling/api"
+    "cf-preview": "npm run cf-preview --workspace @fossbilling/api --"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

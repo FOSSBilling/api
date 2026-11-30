@@ -6,7 +6,7 @@
 - Feature logic lives in `src/services/` and should stay runtime-agnostic.
 - Platform interfaces and adapters are in `src/lib/` with Cloudflare and Node implementations under `src/lib/adapters/`.
 - Tests mirror the source layout under `test/`, with shared helpers in `test/utils/` and mocks in `test/mocks/`.
-- Service configuration includes `wrangler.jsonc`, `worker-configuration.d.ts`, `tsconfig.json`, and the Drizzle/Vitest configs. ESLint and Prettier configuration live at the repository root.
+- Service configuration includes `cloudflare.config.ts`, `vite.config.ts`, `.cloudflare/types/` (generated), `tsconfig.json`, and the Drizzle/Vitest configs. ESLint and Prettier configuration live at the repository root.
 
 ### Service layout
 
@@ -32,10 +32,10 @@ Each service documents its own contract and operational detail in its own `READM
 
 - Run `npm ci` at the repository root to install workspace dependencies.
 - `npm run dev`: start the local Cloudflare Workers dev server.
-- `npm run cf-deploy`: apply remote D1 migrations, then deploy via Wrangler.
-- `npm run cf-typegen`: regenerate `worker-configuration.d.ts`.
-- `npm run build`: create a validated Worker artifact with deployment configuration and migrations.
-- `npm run cf-preview`: deploy the prepared artifact as a Cloudflare Preview after staging migrations.
+- `npm run cf-deploy`: apply remote D1 migrations, then deploy with `cf deploy`.
+- `npm exec -- cf workers types`: regenerate `.cloudflare/types/`.
+- `npm run build` / `npm run build:preview`: create production or Preview Build Output with D1 migrations.
+- `npm run cf-preview`: build and deploy a Cloudflare Preview after staging migrations. Pass `-- --prebuilt` to reuse Preview Build Output.
 - `npm run db:migrate:all:local` / `db:migrate:all:remote`: apply all D1 migrations locally / remotely.
 - `npm test`: run Workers and Node adapter tests for the API.
 - `npm run test:workers`: run only the Workers pool.
@@ -61,15 +61,15 @@ Each service documents its own contract and operational detail in its own `READM
 
 - Recent commits use short, imperative, sentence-case subjects (for example "Update API docs", "Refactor versions service").
 - No ticket prefixes are evident; keep messages focused and under ~72 chars.
-- PRs should include a concise summary, testing notes (commands run), and call out config/binding changes in `wrangler.jsonc`.
+- PRs should include a concise summary, testing notes (commands run), and call out config/binding changes in `cloudflare.config.ts`.
 
 ## Configuration & Secrets
 
 - Local secrets go in `.dev.vars` (for example `GITHUB_APP_PRIVATE_KEY="..."`).
-- Bindings, cron, and vars are defined in `wrangler.jsonc` (D1, KV, R2, Durable Objects, rate limiters, service bindings); keep names aligned with `CloudflareBindings`.
-- Use Wrangler secrets for production tokens instead of committing them.
-- `ASSERTION_SIGNING_SECRET`: HMAC key the extensions v2 API uses to verify short-lived bearer assertions minted by the extensions site (`src/lib/auth/bearer-assertion.ts`). Not sent over the wire — only signs/verifies server-side in each Worker. Add `ASSERTION_SIGNING_SECRET="..."` to `.dev.vars` for local dev; set via `wrangler secret put ASSERTION_SIGNING_SECRET` in production, matching the value configured in the extensions site's Worker.
-- `EXTENSIONS_REVALIDATE_SECRET`: bearer token the extensions v2 API sends to the directory's `POST /api/revalidate` to purge cached pages after content mutations. Production uses the `EXTENSIONS_FRONTEND` service binding; Previews use HTTP to `EXTENSIONS_FRONTEND_URL`, configured in `wrangler.jsonc`. The secret must match the target directory deployment.
+- Bindings, cron, and vars are defined in `cloudflare.config.ts` (D1, KV, R2, Durable Objects, rate limiters, service bindings); keep names aligned with `CloudflareBindings`.
+- Use Cloudflare Workers secrets for production tokens instead of committing them.
+- `ASSERTION_SIGNING_SECRET`: HMAC key the extensions v2 API uses to verify short-lived bearer assertions minted by the extensions site (`src/lib/auth/bearer-assertion.ts`). Not sent over the wire — only signs/verifies server-side in each Worker. Add `ASSERTION_SIGNING_SECRET="..."` to `.dev.vars` for local dev; set via the production Worker’s Variables and Secrets settings, matching the value configured in the extensions site's Worker.
+- `EXTENSIONS_REVALIDATE_SECRET`: bearer token the extensions v2 API sends to the directory's `POST /api/revalidate` to purge cached pages after content mutations. Production uses the `EXTENSIONS_FRONTEND` service binding; Previews use HTTP to `EXTENSIONS_FRONTEND_URL`, configured in `cloudflare.config.ts`. The secret must match the target directory deployment.
 
 ## Cache Revalidation
 

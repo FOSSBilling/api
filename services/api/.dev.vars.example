@@ -1,7 +1,26 @@
+# Local package storage. These credentials only work with the local R2 emulator.
+EXTENSION_PACKAGES_BASE_URL=http://127.0.0.1:8787/extensions/v2
+EXTENSION_PACKAGES_S3_ENDPOINT=http://127.0.0.1:8787/cdn-cgi/local/r2/s3/
+EXTENSION_PACKAGES_S3_BUCKET=extension-packages-local
+EXTENSION_PACKAGES_S3_ACCESS_KEY_ID=local-access-key
+EXTENSION_PACKAGES_S3_SECRET_ACCESS_KEY=local-secret-key
+EXTENSION_ASSETS_S3_ENDPOINT=http://127.0.0.1:8787/cdn-cgi/local/r2/s3/
+EXTENSION_ASSETS_S3_BUCKET=extension-assets-local
+EXTENSION_ASSETS_S3_ACCESS_KEY_ID=local-access-key
+EXTENSION_ASSETS_S3_SECRET_ACCESS_KEY=local-secret-key
+EXTENSION_ASSETS_PUBLIC_URL=http://127.0.0.1:8787/cdn-cgi/local/r2/public/extension-assets-local
+
+# Local authentication and revalidation.
 GITHUB_APP_CLIENT_ID="your-client-id"
 GITHUB_APP_INSTALLATION_ID="your-installation-id"
 GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----"
 ASSERTION_SIGNING_SECRET="local-shared-secret" # Must match `FOSSBilling/extensions`
 EXTENSIONS_REVALIDATE_SECRET="local-revalidate-secret"
-EXTENSIONS_EMAIL_PROVIDER="disabled"
-EXTENSIONS_EMAIL_PASSWORD="local-email-password"
+
+# Override all three values to test machine publishing against another issuer.
+M2M_ISSUER=https://auth.fossbilling.net
+M2M_JWKS_URL=https://auth.fossbilling.net/.well-known/jwks.json
+M2M_AUDIENCE=https://api.fossbilling.net
+
+# Optional origin of a local Extensions Worker for HTTP cache invalidation.
+EXTENSIONS_FRONTEND_URL=

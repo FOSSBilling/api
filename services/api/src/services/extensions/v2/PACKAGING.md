@@ -12,14 +12,14 @@ own package mode and storage.
 ## Local development and testing
 
 Run `npm run dev` from the repository root. The API and its package dispatcher
-run in the same Wrangler session. Apply local migrations with
-`npm run db:migrate:all:local`. The API reads authentication settings from its
-`.dev.vars` and applies `services/api/development.env` afterward to select
-local package and image storage.
+run in the same `cf dev` session. Apply local migrations with
+`npm run db:migrate:all:local --workspace @fossbilling/api`. The API reads
+authentication and local storage settings from `services/api/.dev.vars`.
+Use `services/api/.dev.vars.example` to set up the file.
 
-Wrangler serves `extension-packages-local` and `extension-assets-local` through
+The Cloudflare Vite plugin serves `extension-packages-local` and `extension-assets-local` through
 its [local R2 S3 API](https://developers.cloudflare.com/r2/local-development/).
-Objects persist under `services/api/.wrangler/state`. The API uses the same S3
+Objects persist under `services/api/.cloudflare/state`. The API uses the same S3
 adapter for local and B2 storage. Local storage is unversioned. B2 cleanup
 requires an explicit version ID. HTTP storage and asset URLs are accepted
 only on loopback addresses with `ENVIRONMENT=development`.
@@ -33,20 +33,22 @@ Deployed environments use separate private B2 package buckets:
 
 Branch Previews share the Preview bucket. Configure their package and asset B2
 settings and bucket-restricted keys in **Previews Base** and on existing Previews
-individually. The committed `previews.vars.EXTENSION_PACKAGES_MODE` setting in
-`services/api/wrangler.jsonc` is `disabled`. For a dedicated test Preview, point
-`EXTENSION_PACKAGES_BASE_URL` at its `/extensions/v2` URL and set
-`EXTENSION_ASSETS_PUBLIC_URL` to the Preview asset base. After building the API
-artifact, deploy the dedicated Preview with an explicit override.
+individually. Preview builds disable packaging by default. For a dedicated test
+Preview, temporarily edit `services/api/cloudflare.config.ts` in your local
+checkout. Set the Preview value of `EXTENSION_PACKAGES_MODE` to `"enabled"`.
+In the Preview branch of `packageStorage`, add `EXTENSION_PACKAGES_BASE_URL`
+and `EXTENSION_ASSETS_PUBLIC_URL` as `bindings.text(...)` values. Use the named
+Preview's `/extensions/v2` URL and the Preview asset base URL, respectively.
+Run the commands below from the repository root, then discard the temporary edit.
 
 ```sh
-npm run cf-preview --workspace @fossbilling/api -- \
-  --name test-packaging --var EXTENSION_PACKAGES_MODE:enabled
+npm run db:migrate:all:preview --workspace @fossbilling/api
+npm run cf-preview --workspace @fossbilling/api -- --preview-name test-packaging
 ```
 
 From the repository root, `npm test` covers the API routes, Durable Object
 dispatcher and D1 repository using mocked S3 responses. A separate local test
-exercises Wrangler's R2 S3 endpoint.
+exercises the Cloudflare Vite plugin's local R2 S3 endpoint.
 
 ## API and review
 
@@ -287,20 +289,17 @@ Keep B2 daily caps and alerts configured for download and transaction charges.
 
 ## Production configuration
 
-[services/api/wrangler.jsonc](../../../../wrangler.jsonc) declares bindings, public
-URLs and `EXTENSION_PACKAGES_MODE=enabled` under the top-level `vars` for
-production. Set B2 endpoints and bucket names under the Worker's runtime
-**Settings > Variables and Secrets**.
+[services/api/cloudflare.config.ts](../../../../cloudflare.config.ts) declares
+bindings, public URLs, B2 endpoints and bucket names, and
+`EXTENSION_PACKAGES_MODE=enabled` for production.
 
 | Runtime variables                                                | Purpose                         |
 | ---------------------------------------------------------------- | ------------------------------- |
 | `EXTENSION_PACKAGES_S3_ENDPOINT`, `EXTENSION_PACKAGES_S3_BUCKET` | Private ZIP storage connection  |
 | `EXTENSION_ASSETS_S3_ENDPOINT`, `EXTENSION_ASSETS_S3_BUCKET`     | Public image storage connection |
 
-`keep_vars: true` preserves these values during Wrangler deployments. Do not
-reintroduce them in the committed `vars` map. Keep development values in ignored
-`.dev.vars` files; the examples above use placeholders. No production resources
-or secrets are created by a local build or type-generation command.
+Store production B2 credentials as Worker secrets. Use the ignored `.dev.vars`
+for local credentials.
 
 ### Before enabling production
 
