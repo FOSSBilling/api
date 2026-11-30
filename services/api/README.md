@@ -263,11 +263,10 @@ Preview notification email is disabled.
 See [packaging setup](src/services/extensions/v2/PACKAGING.md)
 and [Cloudflare's Preview resource behaviour](https://developers.cloudflare.com/workers/previews/resources/).
 
+The branch-push CI workflow posts Preview deployment results on matching PRs.
 The [Cloudflare Events workflow](../../.github/workflows/cloudflare-events.yml) syncs
-existing Preview deployment results when same-repository PRs targeting `main` are
-opened, reopened or updated. The shared comment handler reads deployment metadata
-through the GitHub API. Both workflows pin the same revision of the shared
-Cloudflare CLI workflow.
+existing results when same-repository PRs targeting `main` are opened, reopened or
+updated.
 
 #### Local deployment commands
 
