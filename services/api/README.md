@@ -263,10 +263,11 @@ Preview notification email is disabled.
 See [packaging setup](src/services/extensions/v2/PACKAGING.md)
 and [Cloudflare's Preview resource behaviour](https://developers.cloudflare.com/workers/previews/resources/).
 
-The [Cloudflare Events workflow](../../.github/workflows/cloudflare-events.yml) runs the
-trusted shared comment handler on workflow completion and PR events. It reads deployment
-metadata without checking out or executing PR code. Both workflows pin the same
-revision of the shared Cloudflare CLI workflow.
+The [Cloudflare Events workflow](../../.github/workflows/cloudflare-events.yml) syncs
+existing Preview deployment results when same-repository PRs targeting `main` are
+opened, reopened or updated. The shared comment handler reads deployment metadata
+through the GitHub API. Both workflows pin the same revision of the shared
+Cloudflare CLI workflow.
 
 #### Local deployment commands
 
