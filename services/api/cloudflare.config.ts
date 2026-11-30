@@ -142,14 +142,6 @@ export default defineConfig(({ isPreview, mode }) => {
           isPreview || isLocal
             ? undefined
             : bindings.worker({ worker: "extensions" }),
-        PREVIEW_GITHUB_BUDGET: bindings.durableObject({
-          worker: "api",
-          exportName: "PreviewGitHubBudget"
-        }),
-        PACKAGE_DISPATCHER: bindings.durableObject({
-          worker: "api",
-          exportName: "PreviewPackageDispatcher"
-        }),
         PACKAGE_IMAGES: bindings.images({}),
         EXTENSION_WRITE_RATE_LIMITER: bindings.rateLimit({
           namespace: isPreview ? "2002" : "1002",

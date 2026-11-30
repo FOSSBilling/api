@@ -91,7 +91,9 @@ jobs:
   migrations:
     name: Apply API Migrations
     needs: [validation, build]
-    if: github.event_name == 'push' && !github.event.deleted && github.ref_type == 'branch'
+    if: >-
+      github.event_name == 'push' && !github.event.deleted &&
+      github.ref_type == 'branch' && github.ref_name != 'staging'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -129,12 +131,14 @@ jobs:
   preview:
     name: Cloudflare Preview
     needs: [validation, build, migrations]
-    if: ${{ !cancelled() && github.event_name == 'push' && !github.event.deleted && github.ref_type == 'branch' && github.ref != 'refs/heads/main' }}
+    if: >-
+      !cancelled() && github.event_name == 'push' && !github.event.deleted &&
+      github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'staging'
     permissions:
       contents: read
       actions: read
       pull-requests: write
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@fbced38ae85b6b1ec07b8c225eeb4aa195535c2a
     with:
       operation: deploy
       mode: preview
@@ -183,6 +187,15 @@ jobs:
         with:
           name: api-worker-preview
           path: services/api/.cloudflare/output/
+      - name: Verify Staging Branch Head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo 'Branch head has advanced. Deploy staging from the current commit.' >&2
+            exit 1
+          fi
       - name: Apply Staging Migrations and Deploy
         id: staging
         working-directory: services/api
@@ -207,7 +220,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@fbced38ae85b6b1ec07b8c225eeb4aa195535c2a
     with:
       operation: deploy
       mode: production

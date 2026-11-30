@@ -5,14 +5,16 @@ import { processPackagingJob } from "../../../services/extensions/v2/packages/jo
 import { prepareQueuedPackage } from "../../../services/extensions/v2/packages/prepare";
 import { packagePreparation } from "./packaging-jobs";
 import { createCloudflareBindings } from "./index";
+import { durableObjects } from "./durable-objects";
 
 const retryDelay = 60_000;
 const idleDelay = 60 * retryDelay;
 
-export function packageDispatcher(
-  env: CloudflareBindings
-): Pick<PreviewPackageDispatcher, "scope" | "wake"> {
-  return env.PACKAGE_DISPATCHER.getByName("packaging");
+export function packageDispatcher(): Pick<
+  PreviewPackageDispatcher,
+  "scope" | "wake"
+> {
+  return durableObjects.PreviewPackageDispatcher.getByName("packaging");
 }
 
 // Keep the exported class name stable so existing Preview namespaces and

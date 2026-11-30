@@ -5,6 +5,7 @@ import * as dispatch from "../../../../src/lib/adapters/cloudflare/package-dispa
 import { prepareQueuedPackage } from "../../../../src/services/extensions/v2/packages/prepare";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:workers";
+import { durableObjects } from "../../../../src/lib/adapters/cloudflare/durable-objects";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import {
   TextReader,
@@ -591,7 +592,8 @@ describe("queued package preparation", () => {
       EXTENSION_PACKAGES_MODE: "enabled",
       EXTENSION_PACKAGES_BASE_URL: baseUrl
     });
-    const dispatcher = env.PACKAGE_DISPATCHER.getByName("packaging");
+    const dispatcher =
+      durableObjects.PreviewPackageDispatcher.getByName("packaging");
     await runInDurableObject(dispatcher, (instance) => {
       Object.assign(Reflect.get(instance, "env"), env);
     });
@@ -657,8 +659,10 @@ describe("queued package preparation", () => {
       EXTENSION_PACKAGES_MODE: "enabled",
       EXTENSION_PACKAGES_BASE_URL: "https://api.fossbilling.net/extensions/v2"
     });
-    const dispatcher = env.PACKAGE_DISPATCHER.getByName("packaging");
-    const other = env.PACKAGE_DISPATCHER.getByName("other-preview");
+    const dispatcher =
+      durableObjects.PreviewPackageDispatcher.getByName("packaging");
+    const other =
+      durableObjects.PreviewPackageDispatcher.getByName("other-preview");
     await runInDurableObject(dispatcher, (instance) => {
       Object.assign(Reflect.get(instance, "env"), env, {
         ENVIRONMENT: "preview"
@@ -720,7 +724,8 @@ describe("queued package preparation", () => {
   });
 
   it("recovers a scoped job without an immediate wakeup and retries after a restart", async () => {
-    let dispatcher = env.PACKAGE_DISPATCHER.getByName("preview-recovery");
+    let dispatcher =
+      durableObjects.PreviewPackageDispatcher.getByName("preview-recovery");
     await runInDurableObject(dispatcher, (instance) => {
       Object.assign(Reflect.get(instance, "env"), env, {
         ENVIRONMENT: "preview"
@@ -756,7 +761,8 @@ describe("queued package preparation", () => {
         state.abort("test restart")
       )
     ).rejects.toThrow();
-    dispatcher = env.PACKAGE_DISPATCHER.getByName("preview-recovery");
+    dispatcher =
+      durableObjects.PreviewPackageDispatcher.getByName("preview-recovery");
     await runInDurableObject(dispatcher, (instance) => {
       Object.assign(Reflect.get(instance, "env"), env, {
         ENVIRONMENT: "preview"

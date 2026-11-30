@@ -78,7 +78,7 @@ We use [Cloudflare D1](https://developers.cloudflare.com/d1/) and [KV](https://d
 - **KV Namespace** (`CACHE_KV`): Caches GitHub API responses so we don't hit rate limits.
 - **KV Namespace** (`AUTH_KV`): Stores the `UPDATE_TOKEN` value for `/versions/v1/update`.
 - **R2 Bucket** (`DOWNLOAD_BUCKET`): Shared by versions, previews, and stats for release/preview zips — see [`src/services/previews/v1/README.md`](src/services/previews/v1/README.md) and `cloudflare.config.ts` for the bucket used by each deployment.
-- **Durable Object** (`PREVIEW_GITHUB_BUDGET`): Token bucket limiting previews GitHub calls. Policy lives in `src/services/previews/v1/budget.ts`.
+- **Durable Object** (`PreviewGitHubBudget`): Token bucket limiting previews GitHub calls. Policy lives in `src/services/previews/v1/budget.ts`.
 - **Rate limiters** (`EXTENSION_WRITE_RATE_LIMITER`, `PROFILE_CREATION_RATE_LIMITER`): Edge pacing for extension writes and profile creation. Durable quotas are enforced in D1; see [extensions v2 README](src/services/extensions/v2/README.md#limits-and-budgets).
 - **Service binding** (`EXTENSIONS_FRONTEND`): Production-only private binding to the Extensions site Worker, used to purge cached extension pages after mutations. Previews use HTTP instead (see `EXTENSIONS_FRONTEND_URL` below).
 - **Cron** (`0 * * * *`): Hourly extension resource maintenance. See [extensions v2 README](src/services/extensions/v2/README.md#revisions-and-retention).
@@ -249,9 +249,10 @@ Preview API cache invalidations also use HTTP (`EXTENSIONS_FRONTEND_URL`),
 because service bindings cannot target named Previews; production retains its
 private frontend service binding. The fixed API `staging` Preview at
 `https://staging-api.fossbilling.workers.dev` is refreshed on pushes to `main`, after
-validation and the artifact build. Its job applies staging migrations, deploys the
-named API Preview from the artifact, then checks the
-public extensions endpoint using the Preview URL returned by `cf previews deploy`.
+validation and the artifact build. Its job verifies that the artifact is for the
+current `main` commit, applies staging migrations, deploys the named API Preview,
+then checks the public extensions endpoint using the Preview URL returned by
+`cf previews deploy`.
 Here `staging` is a named Preview, not a Git branch; its source is `main`.
 Register the directory's staging OAuth callback with the dedicated preview client
 before testing sign-in.
@@ -266,7 +267,8 @@ and [Cloudflare's Preview resource behaviour](https://developers.cloudflare.com/
 The branch-push CI workflow posts Preview deployment results on matching PRs.
 The [Cloudflare Events workflow](../../.github/workflows/cloudflare-events.yml) syncs
 existing results when same-repository PRs targeting `main` are opened, reopened or
-updated.
+updated. It deletes branch Previews when their Git branches are deleted. The fixed
+`staging` name is reserved for the staging job.
 
 #### Local deployment commands
 

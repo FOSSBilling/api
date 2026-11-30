@@ -5,6 +5,7 @@ import {
   waitOnExecutionContext
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { durableObjects } from "../../../../src/lib/adapters/cloudflare/durable-objects";
 import app from "../../../../src/app/index";
 import { MockGitHubRequest } from "../../../utils/test-types";
 import { suppressConsole } from "../../../utils/mock-helpers";
@@ -51,7 +52,7 @@ describe("Previews API v1 - GET /previews/v1/main", () => {
   beforeEach(async () => {
     restoreConsole = suppressConsole();
     await runInDurableObject(
-      env.PREVIEW_GITHUB_BUDGET.getByName("previews"),
+      durableObjects.PreviewGitHubBudget.getByName("previews"),
       (_instance, state) => {
         state.storage.sql.exec("DELETE FROM buckets");
       }
@@ -233,7 +234,7 @@ describe("Previews API v1 - GET /previews/v1/main/download", () => {
   beforeEach(async () => {
     restoreConsole = suppressConsole();
     await runInDurableObject(
-      env.PREVIEW_GITHUB_BUDGET.getByName("previews"),
+      durableObjects.PreviewGitHubBudget.getByName("previews"),
       (_instance, state) => {
         state.storage.sql.exec("DELETE FROM buckets");
       }

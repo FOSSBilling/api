@@ -57,8 +57,15 @@ describe("API deployment artifact", () => {
       schedule: "0 * * * *"
     });
     expect(previewWorker.triggers).toEqual([]);
-    expect(previewWorker.exports).toEqual(prodWorker.exports);
-    expect(preview.PACKAGE_DISPATCHER).toEqual(production.PACKAGE_DISPATCHER);
+    expect(previewWorker.exports).toEqual({
+      PreviewGitHubBudget: { type: "durable-object", storage: "sqlite" },
+      PreviewPackageDispatcher: { type: "durable-object", storage: "sqlite" }
+    });
+    expect(prodWorker.exports).toEqual(previewWorker.exports);
+    expect(production).not.toHaveProperty("PREVIEW_GITHUB_BUDGET");
+    expect(production).not.toHaveProperty("PACKAGE_DISPATCHER");
+    expect(preview).not.toHaveProperty("PREVIEW_GITHUB_BUDGET");
+    expect(preview).not.toHaveProperty("PACKAGE_DISPATCHER");
     expect(preview.PACKAGE_IMAGES).toEqual(production.PACKAGE_IMAGES);
     expect(production.EXTENSIONS_FRONTEND).toMatchObject({
       type: "worker",

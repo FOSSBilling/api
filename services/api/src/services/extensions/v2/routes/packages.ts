@@ -185,7 +185,7 @@ export function registerPackageRoutes(app: ExtensionsV2App) {
           target.id ?? null,
           getPublisher(c)
         );
-        const dispatcher = packageDispatcher(c.env);
+        const dispatcher = packageDispatcher();
         const scope = await dispatcher.scope();
         const fingerprint = await packageFingerprint(owner, target, checksum);
         const existing = await new PackagingJobsDatabase(db, scope).find(
@@ -261,7 +261,7 @@ export function registerPackageRoutes(app: ExtensionsV2App) {
         const db = c.env.DB_EXTENSIONS;
         const repository = new PackageBuildDatabase(db);
         const request = c.req.valid("json");
-        const dispatcher = packageDispatcher(c.env);
+        const dispatcher = packageDispatcher();
         const scope = await dispatcher.scope();
         const jobs = new PackagingJobsDatabase(db, scope);
         const baseUrl = getPlatform(c).getEnv("EXTENSION_PACKAGES_BASE_URL");
@@ -384,7 +384,7 @@ export function registerPackageRoutes(app: ExtensionsV2App) {
       try {
         const db = c.env.DB_EXTENSIONS;
         const repository = new PackageBuildDatabase(db);
-        const dispatcher = packageDispatcher(c.env);
+        const dispatcher = packageDispatcher();
         const job = await new PackagingJobsDatabase(
           db,
           await dispatcher.scope()
