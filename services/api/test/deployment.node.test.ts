@@ -191,19 +191,30 @@ describe("API deployment artifact", () => {
   });
 
   it("rejects missing, malformed and unexpected Preview bindings", () => {
-    for (const overrides of [
-      { DB_CENTRAL_ALERTS: undefined },
-      { CACHE_KV: undefined },
-      { DOWNLOAD_BUCKET: undefined },
-      { DB_CENTRAL_ALERTS: { ...preview.DB_CENTRAL_ALERTS, id: "invalid" } },
-      { CACHE_KV: { ...preview.CACHE_KV, id: "invalid" } },
-      { DOWNLOAD_BUCKET: { ...preview.DOWNLOAD_BUCKET, name: "" } },
-      { DB_CENTRAL_ALERTS: preview.CACHE_KV },
-      { UNKNOWN: preview.DB_EXTENSIONS }
-    ]) {
+    const bindingMismatch =
+      "Preview D1, KV and R2 bindings must match production binding names and types";
+    for (const [overrides, message] of [
+      [{ DB_CENTRAL_ALERTS: undefined }, bindingMismatch],
+      [{ CACHE_KV: undefined }, bindingMismatch],
+      [{ DOWNLOAD_BUCKET: undefined }, bindingMismatch],
+      [
+        { DB_CENTRAL_ALERTS: { ...preview.DB_CENTRAL_ALERTS, id: "invalid" } },
+        "Invalid UUID"
+      ],
+      [
+        { CACHE_KV: { ...preview.CACHE_KV, id: "invalid" } },
+        "Invalid string: must match pattern"
+      ],
+      [
+        { DOWNLOAD_BUCKET: { ...preview.DOWNLOAD_BUCKET, name: "" } },
+        "expected string to have >=1 characters"
+      ],
+      [{ DB_CENTRAL_ALERTS: preview.CACHE_KV }, bindingMismatch],
+      [{ UNKNOWN: preview.DB_EXTENSIONS }, bindingMismatch]
+    ] as const) {
       expect(() =>
         validatePreviewResources(production, { ...preview, ...overrides })
-      ).toThrow();
+      ).toThrow(message);
     }
   });
 });
