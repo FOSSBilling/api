@@ -28,9 +28,12 @@ if (
 
 const deployment = target === "preview" ? "preview" : "production";
 const productionEnv = deploymentEnv("production");
-const previewEnv = deploymentEnv("preview");
-validatePreviewResources(productionEnv, previewEnv);
-const env = deployment === "preview" ? previewEnv : productionEnv;
+let env = productionEnv;
+if (target !== "local") {
+  const previewEnv = deploymentEnv("preview");
+  validatePreviewResources(productionEnv, previewEnv);
+  if (target === "preview") env = previewEnv;
+}
 const resources = prebuilt
   ? readDeploymentResources(process.cwd(), deployment)
   : undefined;

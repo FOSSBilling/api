@@ -73,6 +73,12 @@ describe("API deployment artifact", () => {
     expect(preview.LOCAL_ASSETS).toBeUndefined();
   });
 
+  it("keeps production email settings optional and disables Preview email", () => {
+    expect(production.EXTENSIONS_EMAIL_PROVIDER).toBeUndefined();
+    expect(production).not.toHaveProperty("EXTENSIONS_EMAIL_PASSWORD");
+    expect(preview.EXTENSIONS_EMAIL_PROVIDER?.value).toBe("disabled");
+  });
+
   it.each(["production", "preview"] as const)(
     "packages the exact %s SQL",
     (target) => {

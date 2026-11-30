@@ -58,7 +58,7 @@ export default defineConfig(({ isPreview, mode }) => {
           : undefined,
         EXTENSIONS_EMAIL_PROVIDER: isPreview
           ? bindings.text("disabled")
-          : bindings.secret(),
+          : undefined,
         EXTENSION_PACKAGES_BASE_URL: isPreview
           ? undefined
           : bindings.text("https://api.fossbilling.net/extensions/v2"),
@@ -100,7 +100,6 @@ export default defineConfig(({ isPreview, mode }) => {
         GITHUB_APP_PRIVATE_KEY: bindings.secret(),
         ASSERTION_SIGNING_SECRET: bindings.secret(),
         EXTENSIONS_REVALIDATE_SECRET: bindings.secret(),
-        EXTENSIONS_EMAIL_PASSWORD: isPreview ? undefined : bindings.secret(),
         DB_CENTRAL_ALERTS: bindings.d1({
           id: isPreview
             ? "2a01de94-a555-4602-9f3f-61c1985752db"
