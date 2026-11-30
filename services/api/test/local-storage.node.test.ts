@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,15 +11,16 @@ import { sha256 } from "@fossbilling/extension-packaging/checksum";
 
 let server: ViteDevServer;
 let port: number;
-const registry = mkdtempSync(join(tmpdir(), "api-dev-registry-"));
-const defaults = parseEnv(
-  readFileSync(new URL("../development.env", import.meta.url), "utf8")
-);
+const fixture = mkdtempSync(join(tmpdir(), "api-local-storage-"));
+const example = new URL("../.dev.vars.example", import.meta.url);
+const defaults = parseEnv(readFileSync(example, "utf8"));
 beforeAll(async () => {
-  vi.stubEnv("CLOUDFLARE_DEV_REGISTRY_PATH", registry);
+  copyFileSync(example, join(fixture, ".dev.vars"));
+  vi.stubEnv("CLOUDFLARE_DEV_REGISTRY_PATH", join(fixture, "registry"));
   server = await createServer({
     configFile: false,
     mode: "development",
+    envDir: fixture,
     publicDir: false,
     plugins: [cloudflare({ persistState: false, inspectorPort: false })],
     server: { host: "127.0.0.1", port: 0, ws: false }
@@ -33,11 +34,19 @@ beforeAll(async () => {
 afterAll(async () => {
   await server?.close();
   vi.unstubAllEnvs();
-  rmSync(registry, { recursive: true, force: true });
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+it("loads the local package settings from .dev.vars in the Worker", async () => {
+  const response = await fetch(
+    `http://127.0.0.1:${port}/extensions/v2/packaging-jobs/${crypto.randomUUID()}`
+  );
+  // A missing or invalid storage binding returns 503 before authentication.
+  expect(response.status).toBe(401);
 });
 
 it("shares local S3 objects between clients, serves icons and removes objects on cleanup", async () => {
-  const env = { ...defaults };
+  const env: NodeJS.ProcessEnv = { ...defaults, ENVIRONMENT: "development" };
   for (const name of [
     "EXTENSION_PACKAGES_S3_ENDPOINT",
     "EXTENSION_ASSETS_S3_ENDPOINT",

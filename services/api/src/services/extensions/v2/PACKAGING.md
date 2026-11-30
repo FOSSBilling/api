@@ -14,8 +14,8 @@ own package mode and storage.
 Run `npm run dev` from the repository root. The API and its package dispatcher
 run in the same `cf dev` session. Apply local migrations with
 `npm run db:migrate:all:local --workspace @fossbilling/api`. The API reads
-authentication settings from `.dev.vars` and storage defaults from
-`services/api/development.env`.
+authentication and local storage settings from `services/api/.dev.vars`.
+Use `services/api/.dev.vars.example` to set up the file.
 
 The Cloudflare Vite plugin serves `extension-packages-local` and `extension-assets-local` through
 its [local R2 S3 API](https://developers.cloudflare.com/r2/local-development/).
@@ -34,12 +34,12 @@ Deployed environments use separate private B2 package buckets:
 Branch Previews share the Preview bucket. Configure their package and asset B2
 settings and bucket-restricted keys in **Previews Base** and on existing Previews
 individually. Preview builds disable packaging by default. For a dedicated test
-Preview, temporarily edit the Preview values in `services/api/cloudflare.config.ts`
-in your local checkout. Set `EXTENSION_PACKAGES_MODE` to `bindings.text("enabled")`,
-`EXTENSION_PACKAGES_BASE_URL` to `bindings.text()` with the named Preview's
-`/extensions/v2` URL, and `EXTENSION_ASSETS_PUBLIC_URL` to `bindings.text()` with
-the Preview asset base URL. Run the commands below from the repository root,
-then discard the temporary config edit.
+Preview, temporarily edit `services/api/cloudflare.config.ts` in your local
+checkout. Set the Preview value of `EXTENSION_PACKAGES_MODE` to `"enabled"`.
+In the Preview branch of `packageStorage`, add `EXTENSION_PACKAGES_BASE_URL`
+and `EXTENSION_ASSETS_PUBLIC_URL` as `bindings.text(...)` values. Use the named
+Preview's `/extensions/v2` URL and the Preview asset base URL, respectively.
+Run the commands below from the repository root, then discard the temporary edit.
 
 ```sh
 npm run db:migrate:all:preview --workspace @fossbilling/api

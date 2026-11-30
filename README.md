@@ -23,6 +23,7 @@ are installed for the build host.
 ```sh
 npm ci
 npm run cf-typegen
+cp -n services/api/.dev.vars.example services/api/.dev.vars
 npm run dev  # API and local S3 storage
 ```
 
@@ -36,8 +37,9 @@ npm run db:migrate:all:local --workspace @fossbilling/api
 npm run test:workers --workspace @fossbilling/api
 ```
 
-The API uses local package and image storage in development. Its `.dev.vars`
-supplies authentication settings. See the
+The API reads local package storage and authentication settings from
+`services/api/.dev.vars`. If that file already exists, add any missing storage
+settings from `.dev.vars.example`. See the
 [API README](services/api/README.md) for configuration.
 
 ## Checks

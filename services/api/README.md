@@ -102,7 +102,7 @@ Package storage configuration is listed in [PACKAGING.md](src/services/extension
 - `ASSERTION_SIGNING_SECRET_PREVIOUS`: Optional previous HMAC secret accepted during a signing-key rotation.
 - `EXTENSIONS_REVALIDATE_SECRET`: Bearer token used for the Extensions site's `POST /api/revalidate`, sent through the `EXTENSIONS_FRONTEND` service binding in production or over HTTP in Previews. Configure the same value in the API and its target directory deployment; it is never sent to browser clients.
 - `EXTENSIONS_FRONTEND_URL`: Preview directory origin used for HTTP cache invalidation when there is no `EXTENSIONS_FRONTEND` service binding. Set in `cloudflare.config.ts` to the named staging directory Preview; generated Preview deployments omit the production binding.
-- `EXTENSIONS_EMAIL_PROVIDER`: Production secret managed in the Worker dashboard. Local development sets `disabled` in `.dev.vars`; Previews set `disabled` in `cloudflare.config.ts`. Use `mxroute` or `resend` to send moderator notification emails, or unset/`disabled` to skip sending.
+- `EXTENSIONS_EMAIL_PROVIDER`: Production secret managed in the Worker dashboard. Local development and Previews skip sending. Use `mxroute` or `resend` to send moderator notification emails in production, or unset/`disabled` to skip sending.
 - `EXTENSIONS_EMAIL_FROM`: Sender address for notification emails (default `noreply@fossbilling.org`).
 - `EXTENSIONS_EMAIL_REPLY_TO`: Optional Reply-To address for a monitored inbox. Omit when unset (no Reply-To header is sent) — notification emails do not invite replies.
 - `EXTENSIONS_EMAIL_SERVER`, `EXTENSIONS_EMAIL_USERNAME`: Mail server and login used by the MXroute adapter. Required for `mxroute`; unused by `resend`.
@@ -133,10 +133,11 @@ After `npm ci`, run `npm run cf-typegen` before opening the service in an editor
 or running `tsc` directly. It generates Worker types from `cloudflare.config.ts`
 into `.cloudflare/types/`. `npm run typecheck` generates the types automatically.
 
-1. Copy `.dev.vars.example` to `.dev.vars` and set your runtime variables and secrets:
+1. Copy `.dev.vars.example` to `.dev.vars`. The example includes the loopback
+   storage settings for `cf dev` and placeholders for local authentication.
 
-   The example lists local authentication and email settings.
-   `development.env` supplies loopback storage defaults for `cf dev`.
+   If you already have a `.dev.vars` file, add the missing storage settings
+   from the example and keep your existing credentials.
 
 2. Apply migrations to the local D1 databases:
 
