@@ -8,7 +8,7 @@
     "libraries/*"
   ],
   "engines": {
-    "node": ">=24"
+    "node": "^26.12.0"
   },
   "scripts": {
     "dev": "npm run dev --workspace @fossbilling/api",

@@ -16,9 +16,9 @@ publication or library build step. Hosting configuration belongs to its service.
 
 ## Development
 
-Use Node.js 24 or later. CI tests the workspaces on Node.js 26. Hosting runtime
-selection belongs to each service's deployment configuration. Native dependencies
-are installed for the build host.
+Use Node.js 26.12.0 or later in the 26.x series for local development and CI.
+Hosting runtime selection belongs to each service's deployment configuration.
+Native dependencies are installed for the build host.
 
 ```sh
 npm ci
