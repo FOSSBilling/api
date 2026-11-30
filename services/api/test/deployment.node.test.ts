@@ -65,9 +65,10 @@ describe("API deployment artifact", () => {
       worker: "extensions"
     });
     expect(preview.EXTENSIONS_FRONTEND).toBeUndefined();
-    expect(preview.EXTENSIONS_FRONTEND_URL?.value).toBe(
-      "https://staging-extensions.fossbilling.workers.dev"
-    );
+    expect(preview.EXTENSIONS_FRONTEND_URL).toMatchObject({
+      type: "text",
+      value: "https://staging-extensions.fossbilling.workers.dev"
+    });
     expect(preview.EXTENSION_PACKAGES_MODE.value).toBe("disabled");
     expect(production.LOCAL_PACKAGES).toBeUndefined();
     expect(preview.LOCAL_ASSETS).toBeUndefined();
@@ -77,6 +78,20 @@ describe("API deployment artifact", () => {
     expect(production.EXTENSIONS_EMAIL_PROVIDER).toBeUndefined();
     expect(production).not.toHaveProperty("EXTENSIONS_EMAIL_PASSWORD");
     expect(preview.EXTENSIONS_EMAIL_PROVIDER?.value).toBe("disabled");
+  });
+
+  it("declares integration overrides as local-only secrets", () => {
+    const local = config({ isPreview: false, mode: "development" }).worker.env;
+    for (const name of [
+      "M2M_ISSUER",
+      "M2M_JWKS_URL",
+      "M2M_AUDIENCE",
+      "EXTENSIONS_FRONTEND_URL"
+    ] as const) {
+      expect(local[name]?.type).toBe("secret");
+      expect(production[name]?.type).not.toBe("secret");
+      expect(preview[name]?.type).not.toBe("secret");
+    }
   });
 
   it.each(["production", "preview"] as const)(

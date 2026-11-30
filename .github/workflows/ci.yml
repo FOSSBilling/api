@@ -70,6 +70,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: api-worker-production
+          overwrite: true
           path: services/api/.cloudflare/output/
           include-hidden-files: true
           if-no-files-found: error
@@ -81,6 +82,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: api-worker-preview
+          overwrite: true
           path: services/api/.cloudflare/output/
           include-hidden-files: true
           if-no-files-found: error

@@ -16,3 +16,11 @@ GITHUB_APP_INSTALLATION_ID="your-installation-id"
 GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----"
 ASSERTION_SIGNING_SECRET="local-shared-secret" # Must match `FOSSBilling/extensions`
 EXTENSIONS_REVALIDATE_SECRET="local-revalidate-secret"
+
+# Override all three values to test machine publishing against another issuer.
+M2M_ISSUER=https://auth.fossbilling.net
+M2M_JWKS_URL=https://auth.fossbilling.net/.well-known/jwks.json
+M2M_AUDIENCE=https://api.fossbilling.net
+
+# Optional origin of a local Extensions Worker for HTTP cache invalidation.
+EXTENSIONS_FRONTEND_URL=

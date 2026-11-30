@@ -83,21 +83,33 @@ export default defineConfig(({ isPreview, mode }) => {
         EXTENSION_PACKAGES_MODE: bindings.text(
           isLocal ? "local" : isPreview ? "disabled" : "enabled"
         ),
-        EXTENSIONS_FRONTEND_URL: isPreview
-          ? bindings.text("https://staging-extensions.fossbilling.workers.dev")
-          : undefined,
+        EXTENSIONS_FRONTEND_URL: isLocal
+          ? bindings.secret()
+          : isPreview
+            ? bindings.text(
+                "https://staging-extensions.fossbilling.workers.dev"
+              )
+            : undefined,
         EXTENSIONS_EMAIL_PROVIDER: isPreview
           ? bindings.text("disabled")
           : undefined,
-        M2M_ISSUER: isPreview
-          ? undefined
-          : bindings.text("https://auth.fossbilling.net"),
-        M2M_JWKS_URL: isPreview
-          ? undefined
-          : bindings.text("https://auth.fossbilling.net/.well-known/jwks.json"),
-        M2M_AUDIENCE: isPreview
-          ? undefined
-          : bindings.text("https://api.fossbilling.net"),
+        M2M_ISSUER: isLocal
+          ? bindings.secret()
+          : isPreview
+            ? undefined
+            : bindings.text("https://auth.fossbilling.net"),
+        M2M_JWKS_URL: isLocal
+          ? bindings.secret()
+          : isPreview
+            ? undefined
+            : bindings.text(
+                "https://auth.fossbilling.net/.well-known/jwks.json"
+              ),
+        M2M_AUDIENCE: isLocal
+          ? bindings.secret()
+          : isPreview
+            ? undefined
+            : bindings.text("https://api.fossbilling.net"),
         GITHUB_APP_CLIENT_ID: bindings.secret(),
         GITHUB_APP_INSTALLATION_ID: bindings.secret(),
         GITHUB_APP_PRIVATE_KEY: bindings.secret(),
