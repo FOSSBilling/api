@@ -1,20 +1,21 @@
 name: Cloudflare Events
 
 on:
-  workflow_run:
-    workflows: ["CI/CD"]
-    types: [completed]
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
 
-permissions:
-  contents: read
-  actions: read
-  pull-requests: write
+permissions: {}
 
 jobs:
   comment:
+    if: >-
+      github.repository == 'FOSSBilling/api' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
     uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb
     with:
       operation: sync-pr-comment
