@@ -66,13 +66,12 @@ builds a self-contained Worker artifact, including deployment configuration and 
 - Pushes to `main` migrate production D1 and deploy the tested artifact.
 - Other branch pushes migrate staging D1 and deploy Previews using the bindings in
   `services/api/cloudflare.config.ts` for Preview builds.
-  Previews have stable branch and immutable commit URLs recorded on matching PRs.
-- PR runs validate without deploying. The [Cloudflare Events workflow](.github/workflows/cloudflare-events.yml)
-  syncs existing preview comments when a PR opens or changes. Branch deployment
-  runs also update matching PR comments, including failed attempts.
+  Previews have stable branch and immutable commit URLs.
+- PR runs validate the workspaces and build the API artifact.
 
 See the [API deployment setup](services/api/README.md#deployment) for GitHub environments,
-staging resource IDs, Preview secrets, migration behaviour and the Workers Builds cutover.
+staging resource IDs, Preview secrets and comments, migration behaviour and the
+Workers Builds cutover.
 All API production and Preview deployments require validation, the API build and
 migrations to succeed. [services/api/cloudflare.config.ts](services/api/cloudflare.config.ts)
 sets `EXTENSION_PACKAGES_MODE` to `enabled` for production and `disabled` for
