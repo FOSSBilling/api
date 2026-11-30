@@ -38,8 +38,9 @@ npm run test:workers --workspace @fossbilling/api
 ```
 
 The API reads local package storage and authentication settings from
-`services/api/.dev.vars`. If that file already exists, add any missing storage
-settings from `.dev.vars.example`. See the
+`services/api/.dev.vars`. If that file already exists, replace its package and
+asset storage settings with the local values from `.dev.vars.example` and keep
+your authentication credentials. See the
 [API README](services/api/README.md) for configuration.
 
 ## Checks

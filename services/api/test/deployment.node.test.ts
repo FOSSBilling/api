@@ -65,6 +65,7 @@ describe("API deployment artifact", () => {
       worker: "extensions"
     });
     expect(preview.EXTENSIONS_FRONTEND).toBeUndefined();
+    expect(production.EXTENSIONS_FRONTEND_URL).toBeUndefined();
     expect(preview.EXTENSIONS_FRONTEND_URL).toMatchObject({
       type: "text",
       value: "https://staging-extensions.fossbilling.workers.dev"
@@ -85,13 +86,13 @@ describe("API deployment artifact", () => {
     for (const name of [
       "M2M_ISSUER",
       "M2M_JWKS_URL",
-      "M2M_AUDIENCE",
-      "EXTENSIONS_FRONTEND_URL"
+      "M2M_AUDIENCE"
     ] as const) {
       expect(local[name]?.type).toBe("secret");
-      expect(production[name]?.type).not.toBe("secret");
-      expect(preview[name]?.type).not.toBe("secret");
+      expect(production[name]?.type).toBe("text");
+      expect(preview[name]).toBeUndefined();
     }
+    expect(local.EXTENSIONS_FRONTEND_URL?.type).toBe("secret");
   });
 
   it.each(["production", "preview"] as const)(

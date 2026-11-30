@@ -33,7 +33,7 @@ Each service documents its own contract and operational detail in its own `READM
 - Run `npm ci` at the repository root to install workspace dependencies.
 - `npm run dev`: start the local Cloudflare Workers dev server.
 - `npm run cf-deploy`: apply remote D1 migrations, then deploy with `cf deploy`.
-- `npm run cf-typegen`: regenerate `.cloudflare/types/`.
+- `npm exec -- cf workers types`: regenerate `.cloudflare/types/`.
 - `npm run build` / `npm run build:preview`: create production or Preview Build Output with D1 migrations.
 - `npm run cf-preview`: build and deploy a Cloudflare Preview after staging migrations. Pass `-- --prebuilt` to reuse Preview Build Output.
 - `npm run db:migrate:all:local` / `db:migrate:all:remote`: apply all D1 migrations locally / remotely.

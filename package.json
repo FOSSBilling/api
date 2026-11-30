@@ -12,7 +12,7 @@
   },
   "scripts": {
     "dev": "npm run dev --workspace @fossbilling/api",
-    "cf-typegen": "npm run cf-typegen --workspace @fossbilling/api",
+    "cf-typegen": "npm exec --workspace @fossbilling/api -- cf workers types",
     "cf-deploy": "npm run cf-deploy --workspace @fossbilling/api",
     "build:api": "npm run build --workspace @fossbilling/api",
     "test": "npm test --workspaces",
