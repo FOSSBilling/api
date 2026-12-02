@@ -2,6 +2,7 @@ import { createCloudflareBindings } from "../../../../src/lib/adapters/cloudflar
 import { platformMiddleware } from "../../../../src/lib/middleware";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:workers";
+import { durableObjects } from "../../../../src/lib/adapters/cloudflare/durable-objects";
 import {
   createExecutionContext,
   runInDurableObject,
@@ -23,7 +24,7 @@ vi.mock("@octokit/request", async () =>
 );
 import { request } from "@octokit/request";
 
-const budget = () => env.PREVIEW_GITHUB_BUDGET.getByName("previews");
+const budget = () => durableObjects.PreviewGitHubBudget.getByName("previews");
 
 async function get(path: string, ip = "192.0.2.1") {
   const ctx = createExecutionContext();

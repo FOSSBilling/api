@@ -103,7 +103,7 @@ Endpoints are not listed here. The service publishes its own contract:
 ### GitHub request budgets
 
 Every previews GitHub request reserves a token from the singleton
-`PREVIEW_GITHUB_BUDGET` Durable Object before contacting GitHub. This includes
+`PreviewGitHubBudget` Durable Object before contacting GitHub. This includes
 fallback pages, PR head lookups, live download redirects and main enrichment.
 Metadata cache hits and R2 downloads spend no tokens. All locations and lookup
 keys share a token bucket with a 60-call burst and a refill of 1000 calls/hour.
@@ -127,4 +127,5 @@ incomplete lookup. Main enrichment remains optional. These caps bound preview
 consumption, rather than guaranteeing remaining quota when other token consumers
 are busy. Raising them requires reviewing the shared token's quota allocation.
 
-The binding and SQLite Durable Object export are declared in `cloudflare.config.ts`.
+`cloudflare.config.ts` declares the SQLite-backed `PreviewGitHubBudget` Worker
+export. Each Preview gets its own loopback namespace.

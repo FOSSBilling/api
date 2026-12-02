@@ -93,7 +93,7 @@ export default {
           environment.get("ENVIRONMENT")
         )
       ) {
-        await packageDispatcher(env).wake();
+        await packageDispatcher().wake();
       }
     } catch (error) {
       logError("extensions/packages", "Packaging job recovery failed", {

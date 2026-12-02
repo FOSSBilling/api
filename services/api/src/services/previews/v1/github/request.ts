@@ -6,6 +6,7 @@ import { Context } from "hono";
 import { GitHubError } from "../../../../lib/github-errors";
 import { getPlatform } from "../../../../lib/middleware";
 import { sha256Hex } from "../../../../lib/hash";
+import { durableObjects } from "../../../../lib/adapters/cloudflare/durable-objects";
 
 export interface PreviewGitHub {
   getClient: GitHubClientProvider;
@@ -73,7 +74,7 @@ export function previewGitHub(
       if (remaining === 0) return false;
       // Consume before awaiting so concurrent calls cannot exceed the ceiling.
       remaining--;
-      return c.env.PREVIEW_GITHUB_BUDGET.getByName("previews").reserve(
+      return durableObjects.PreviewGitHubBudget.getByName("previews").reserve(
         await sha256Hex(identity)
       );
     }
