@@ -13,6 +13,6 @@
   },
   "dependencies": {
     "zod": "4.6.7",
-    "@zip.js/zip.js": "2.25.0"
+    "@zip.js/zip.js": "2.25.1"
   }
 }
