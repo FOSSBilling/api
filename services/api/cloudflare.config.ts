@@ -142,8 +142,9 @@ export default defineConfig(({ isPreview, mode }) => {
       placement: { mode: "smart" },
       observability: {
         enabled: true,
-        logs: { enabled: true },
-        traces: { enabled: true },
+        redactQueryString: true,
+        logs: { enabled: true, headSamplingRate: 1, invocationLogs: true },
+        traces: { enabled: true, headSamplingRate: isPreview ? 1 : 0.05 },
         issues: { enabled: true }
       },
       domains: [
