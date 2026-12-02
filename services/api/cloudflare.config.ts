@@ -85,6 +85,27 @@ const environmentBindings = {
   }
 };
 
+const storageBindings = {
+  production: {
+    DB_CENTRAL_ALERTS: bindings.d1({
+      id: "3a47f7fd-5eda-4754-9594-9de809ad7823"
+    }),
+    DB_EXTENSIONS: bindings.d1({ id: "b99e8d34-4856-4f92-837d-5413869d3d83" }),
+    AUTH_KV: bindings.kv({ id: "2750aba268824ff28fc8171cc75f4215" }),
+    CACHE_KV: bindings.kv({ id: "0771957093ae481b9cd974ffa83f8263" }),
+    DOWNLOAD_BUCKET: bindings.r2({ name: "fossbilling-download" })
+  },
+  preview: {
+    DB_CENTRAL_ALERTS: bindings.d1({
+      id: "2a01de94-a555-4602-9f3f-61c1985752db"
+    }),
+    DB_EXTENSIONS: bindings.d1({ id: "951c630e-49ed-47d2-9eea-ae2aa2293be5" }),
+    AUTH_KV: bindings.kv({ id: "5fd5ebd911844bbdae98c1b0006520f1" }),
+    CACHE_KV: bindings.kv({ id: "7b0abe2477b54b5eae6ba15beb23b75c" }),
+    DOWNLOAD_BUCKET: bindings.r2({ name: "api-preview-downloads" })
+  }
+};
+
 export default defineConfig(({ isPreview, mode }) => {
   const environment = isPreview
     ? "preview"
@@ -126,29 +147,8 @@ export default defineConfig(({ isPreview, mode }) => {
         GITHUB_APP_INSTALLATION_ID: bindings.secret(),
         GITHUB_APP_PRIVATE_KEY: bindings.secret(),
         ASSERTION_SIGNING_SECRET: bindings.secret(),
-        DB_CENTRAL_ALERTS: bindings.d1({
-          id: isPreview
-            ? "2a01de94-a555-4602-9f3f-61c1985752db"
-            : "3a47f7fd-5eda-4754-9594-9de809ad7823"
-        }),
-        DB_EXTENSIONS: bindings.d1({
-          id: isPreview
-            ? "951c630e-49ed-47d2-9eea-ae2aa2293be5"
-            : "b99e8d34-4856-4f92-837d-5413869d3d83"
-        }),
-        AUTH_KV: bindings.kv({
-          id: isPreview
-            ? "5fd5ebd911844bbdae98c1b0006520f1"
-            : "2750aba268824ff28fc8171cc75f4215"
-        }),
-        CACHE_KV: bindings.kv({
-          id: isPreview
-            ? "7b0abe2477b54b5eae6ba15beb23b75c"
-            : "0771957093ae481b9cd974ffa83f8263"
-        }),
-        DOWNLOAD_BUCKET: bindings.r2({
-          name: isPreview ? "api-preview-downloads" : "fossbilling-download"
-        }),
+        // Local development simulates the production storage bindings.
+        ...storageBindings[isPreview ? "preview" : "production"],
         PACKAGE_IMAGES: bindings.images({}),
         EXTENSION_WRITE_RATE_LIMITER: bindings.rateLimit({
           namespace: isPreview ? "2002" : "1002",
