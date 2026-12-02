@@ -250,9 +250,9 @@ because service bindings cannot target named Previews; production retains its
 private frontend service binding. The fixed API `staging` Preview at
 `https://staging-api.fossbilling.workers.dev` is refreshed on pushes to `main`, after
 validation and the artifact build. Its job verifies that the artifact is for the
-current `main` commit, applies staging migrations, deploys the named API Preview,
-then checks the public extensions endpoint using the Preview URL returned by
-`cf previews deploy`.
+current `main` commit, applies staging migrations, and deploys the named API
+Preview. It checks the public extensions endpoint and uses an uncached Preview
+lookup to verify GitHub App authentication.
 Here `staging` is a named Preview, not a Git branch; its source is `main`.
 Register the directory's staging OAuth callback with the dedicated preview client
 before testing sign-in.

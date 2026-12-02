@@ -212,6 +212,20 @@ jobs:
         env:
           STAGING_API_URL: ${{ steps.staging.outputs.url }}
         run: curl --fail --silent --show-error --max-time 30 --retry 3 --retry-delay 2 --output /dev/null "$STAGING_API_URL/extensions/v2/extensions"
+      - name: Check Staging GitHub App Authentication
+        env:
+          STAGING_API_URL: ${{ steps.staging.outputs.url }}
+        run: |
+          # A fresh PR number bypasses cached not-found results.
+          pr_number=$(shuf -i 100000000-999999999 -n 1)
+          response="$RUNNER_TEMP/staging-github-auth.json"
+          status=$(curl --silent --show-error --max-time 30 --retry 3 --retry-delay 2 \
+            --output "$response" --write-out '%{http_code}' \
+            "$STAGING_API_URL/previews/v1/pr/$pr_number")
+          if [[ "$status" != 404 ]] || ! jq -e '.error.code == "NOT_FOUND"' "$response" >/dev/null; then
+            printf 'Expected NOT_FOUND from the staging GitHub lookup, got HTTP %s.\n' "$status" >&2
+            exit 1
+          fi
 
   deploy:
     name: Deploy Production
