@@ -247,15 +247,19 @@ resources. The directory's named `staging` Preview at
 `https://staging-extensions.fossbilling.workers.dev` uses HTTP API transport.
 Preview API cache invalidations also use HTTP (`EXTENSIONS_FRONTEND_URL`),
 because service bindings cannot target named Previews; production retains its
-private frontend service binding. API Previews are served only on
-`<preview-name>.api.fossbilling.foo` once the parent Worker deployment provisions
-the custom domain.
+private frontend service binding.
 
-The API's fixed `staging` Preview at `https://staging.api.fossbilling.foo` is
-refreshed on pushes to `main`, after validation and the artifact build. Its job
-verifies that the artifact is for the current `main` commit, applies staging
-migrations, and deploys the named API Preview. It checks the public extensions
-endpoint and sends `GET /previews/v1/pr/{number}` for a fresh, nonexistent PR.
+The API's fixed `staging` Preview is available at
+`https://staging.api.fossbilling.foo` and
+`https://staging-api.fossbilling.workers.dev`. Worker callers use the
+`workers.dev` URL because Cloudflare returns error `1053` for subrequests to
+the custom Preview hostname.
+
+CI refreshes staging on pushes to `main` after validation and the artifact
+build. The job verifies that the artifact matches the current `main` commit,
+applies staging migrations, and deploys the named API Preview. It checks the
+public extensions endpoint and sends `GET /previews/v1/pr/{number}` for a fresh,
+nonexistent PR.
 The lookup must return HTTP `404` with `error.code` set to `NOT_FOUND`. For a
 `503`, check the response for budget, GitHub App authentication, or upstream
 GitHub errors.
