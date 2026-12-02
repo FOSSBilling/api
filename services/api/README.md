@@ -64,8 +64,9 @@ settings as Cloudflare Workers secrets under **Settings > Variables and Secrets*
 Production deploys preserve existing Worker secrets, including the MXroute
 server and username when that provider is configured.
 
-For local development, put operational values and credentials in the ignored
-`.dev.vars` file. Document variable names and placeholders, not production values.
+For local development, the Vite plugin reads values from the ignored `.dev.vars`
+file for secret bindings declared in `cloudflare.config.ts`. Use placeholders
+in committed examples.
 Package storage configuration is listed in [PACKAGING.md](src/services/extensions/v2/PACKAGING.md).
 
 - `GITHUB_APP_CLIENT_ID`: Client ID of the FOSSBilling Integrations GitHub App.
@@ -206,6 +207,8 @@ shared staging databases.
    in `cloudflare.config.ts`.
 
 3. Configure Preview runtime secrets in the API Worker's **Previews Base** settings.
+   Cloudflare copies Base secrets when it creates a Preview. Update existing
+   Previews separately when rotating their secrets.
    Use separate assertion-signing and revalidation secrets, matching both with
    the directory's named `staging` Preview. Set all three `GITHUB_APP_*` values,
    selecting the preview private key (see [GitHub App authentication](#github-app-authentication)). Set M2M issuer,
@@ -214,7 +217,7 @@ shared staging databases.
 4. Configure required checks for the validation/build jobs, then disable the
    API's Cloudflare Workers Builds Git integration to avoid duplicate deployments.
 
-The workflow compiles the branch's Preview settings into the artifact. Each Preview
+The workflow builds each branch's Preview variables into the artifact. Each Preview
 receives isolated Durable Object state; the data bindings above are shared staging
 resources. The directory's named `staging` Preview at
 `https://staging-extensions.fossbilling.workers.dev` uses HTTP API transport.

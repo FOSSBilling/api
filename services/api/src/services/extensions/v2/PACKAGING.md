@@ -34,11 +34,11 @@ Deployed environments use separate private B2 package buckets:
 Branch Previews share the Preview bucket. Configure their package and asset B2
 settings and bucket-restricted keys in **Previews Base** and on existing Previews
 individually. Preview builds disable packaging by default. For a dedicated test
-Preview, temporarily edit `services/api/cloudflare.config.ts` in your local
-checkout. Set the Preview value of `EXTENSION_PACKAGES_MODE` to `"enabled"`.
-In the Preview branch of `packageStorage`, add `EXTENSION_PACKAGES_BASE_URL`
-and `EXTENSION_ASSETS_PUBLIC_URL` as `bindings.text(...)` values. Use the named
-Preview's `/extensions/v2` URL and the Preview asset base URL, respectively.
+Preview, temporarily edit the Preview settings in
+`services/api/cloudflare.config.ts`. Set `EXTENSION_PACKAGES_MODE` to `"enabled"`
+and add `EXTENSION_PACKAGES_BASE_URL` and `EXTENSION_ASSETS_PUBLIC_URL` as
+`bindings.text(...)` values. Use the named Preview's `/extensions/v2` URL and
+its asset base URL, respectively.
 Run the commands below from the repository root, then discard the temporary edit.
 
 ```sh

@@ -67,39 +67,39 @@ describe("API deployment artifact", () => {
     expect(preview).not.toHaveProperty("PREVIEW_GITHUB_BUDGET");
     expect(preview).not.toHaveProperty("PACKAGE_DISPATCHER");
     expect(preview.PACKAGE_IMAGES).toEqual(production.PACKAGE_IMAGES);
-    expect(production.EXTENSIONS_FRONTEND).toMatchObject({
-      type: "worker",
-      worker: "extensions"
+    expect(production).toMatchObject({
+      EXTENSIONS_FRONTEND: { type: "worker", worker: "extensions" }
     });
-    expect(preview.EXTENSIONS_FRONTEND).toBeUndefined();
-    expect(production.EXTENSIONS_FRONTEND_URL).toBeUndefined();
-    expect(preview.EXTENSIONS_FRONTEND_URL).toMatchObject({
-      type: "text",
-      value: "https://staging-extensions.fossbilling.workers.dev"
+    expect(preview).not.toHaveProperty("EXTENSIONS_FRONTEND");
+    expect(production).not.toHaveProperty("EXTENSIONS_FRONTEND_URL");
+    expect(preview).toMatchObject({
+      EXTENSIONS_FRONTEND_URL: {
+        type: "text",
+        value: "https://staging-extensions.fossbilling.workers.dev"
+      }
     });
     expect(preview.EXTENSION_PACKAGES_MODE.value).toBe("disabled");
-    expect(production.LOCAL_PACKAGES).toBeUndefined();
-    expect(preview.LOCAL_ASSETS).toBeUndefined();
+    expect(production).not.toHaveProperty("LOCAL_PACKAGES");
+    expect(preview).not.toHaveProperty("LOCAL_ASSETS");
   });
 
   it("keeps production email settings optional and disables Preview email", () => {
-    expect(production.EXTENSIONS_EMAIL_PROVIDER).toBeUndefined();
+    expect(production).not.toHaveProperty("EXTENSIONS_EMAIL_PROVIDER");
     expect(production).not.toHaveProperty("EXTENSIONS_EMAIL_PASSWORD");
-    expect(preview.EXTENSIONS_EMAIL_PROVIDER?.value).toBe("disabled");
+    expect(preview).toHaveProperty(
+      "EXTENSIONS_EMAIL_PROVIDER.value",
+      "disabled"
+    );
   });
 
   it("declares integration overrides as local-only secrets", () => {
     const local = config({ isPreview: false, mode: "development" }).worker.env;
-    for (const name of [
-      "M2M_ISSUER",
-      "M2M_JWKS_URL",
-      "M2M_AUDIENCE"
-    ] as const) {
-      expect(local[name]?.type).toBe("secret");
-      expect(production[name]?.type).toBe("text");
-      expect(preview[name]).toBeUndefined();
+    for (const name of ["M2M_ISSUER", "M2M_JWKS_URL", "M2M_AUDIENCE"]) {
+      expect(local).toHaveProperty([name, "type"], "secret");
+      expect(production).toHaveProperty([name, "type"], "text");
+      expect(preview).not.toHaveProperty(name);
     }
-    expect(local.EXTENSIONS_FRONTEND_URL?.type).toBe("secret");
+    expect(local).toHaveProperty("EXTENSIONS_FRONTEND_URL.type", "secret");
   });
 
   it.each(["production", "preview"] as const)(

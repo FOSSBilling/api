@@ -13,45 +13,68 @@ const localS3 = {
   }
 };
 
+const environmentBindings = {
+  development: {
+    EXTENSION_PACKAGES_MODE: bindings.text("local"),
+    // The Vite plugin reads declared bindings from .dev.vars.
+    EXTENSIONS_FRONTEND_URL: bindings.secret(),
+    M2M_ISSUER: bindings.secret(),
+    M2M_JWKS_URL: bindings.secret(),
+    M2M_AUDIENCE: bindings.secret(),
+    EXTENSION_PACKAGES_BASE_URL: bindings.secret(),
+    EXTENSION_PACKAGES_S3_ENDPOINT: bindings.secret(),
+    EXTENSION_PACKAGES_S3_BUCKET: bindings.secret(),
+    EXTENSION_PACKAGES_S3_ACCESS_KEY_ID: bindings.secret(),
+    EXTENSION_PACKAGES_S3_SECRET_ACCESS_KEY: bindings.secret(),
+    EXTENSION_ASSETS_PUBLIC_URL: bindings.secret(),
+    EXTENSION_ASSETS_S3_ENDPOINT: bindings.secret(),
+    EXTENSION_ASSETS_S3_BUCKET: bindings.secret(),
+    EXTENSION_ASSETS_S3_ACCESS_KEY_ID: bindings.secret(),
+    EXTENSION_ASSETS_S3_SECRET_ACCESS_KEY: bindings.secret(),
+    LOCAL_PACKAGES: bindings.r2({
+      name: "extension-packages-local",
+      dev: localS3
+    }),
+    LOCAL_ASSETS: bindings.r2({
+      name: "extension-assets-local",
+      dev: localS3
+    })
+  },
+  preview: {
+    EXTENSION_PACKAGES_MODE: bindings.text("disabled"),
+    EXTENSIONS_EMAIL_PROVIDER: bindings.text("disabled"),
+    EXTENSIONS_FRONTEND_URL: bindings.text(
+      "https://staging-extensions.fossbilling.workers.dev"
+    )
+  },
+  production: {
+    EXTENSION_PACKAGES_MODE: bindings.text("enabled"),
+    EXTENSIONS_FRONTEND: bindings.worker({ worker: "extensions" }),
+    M2M_ISSUER: bindings.text("https://auth.fossbilling.net"),
+    M2M_JWKS_URL: bindings.text(
+      "https://auth.fossbilling.net/.well-known/jwks.json"
+    ),
+    M2M_AUDIENCE: bindings.text("https://api.fossbilling.net"),
+    EXTENSION_PACKAGES_BASE_URL: bindings.text(
+      "https://api.fossbilling.net/extensions/v2"
+    ),
+    EXTENSION_PACKAGES_S3_ENDPOINT: bindings.text(b2Endpoint),
+    EXTENSION_PACKAGES_S3_BUCKET: bindings.text("fb-extensions-packages"),
+    EXTENSION_PACKAGES_S3_PREFIX: bindings.text("production"),
+    EXTENSION_ASSETS_PUBLIC_URL: bindings.text(
+      "https://extensions-assets.fossbilling.net"
+    ),
+    EXTENSION_ASSETS_S3_ENDPOINT: bindings.text(b2Endpoint),
+    EXTENSION_ASSETS_S3_BUCKET: bindings.text("fb-extensions-assets")
+  }
+};
+
 export default defineConfig(({ isPreview, mode }) => {
-  const isLocal = !isPreview && mode === "development";
-  const packageStorage = isLocal
-    ? {
-        // The Vite plugin reads declared bindings from .dev.vars.
-        EXTENSION_PACKAGES_BASE_URL: bindings.secret(),
-        EXTENSION_PACKAGES_S3_ENDPOINT: bindings.secret(),
-        EXTENSION_PACKAGES_S3_BUCKET: bindings.secret(),
-        EXTENSION_PACKAGES_S3_ACCESS_KEY_ID: bindings.secret(),
-        EXTENSION_PACKAGES_S3_SECRET_ACCESS_KEY: bindings.secret(),
-        EXTENSION_ASSETS_PUBLIC_URL: bindings.secret(),
-        EXTENSION_ASSETS_S3_ENDPOINT: bindings.secret(),
-        EXTENSION_ASSETS_S3_BUCKET: bindings.secret(),
-        EXTENSION_ASSETS_S3_ACCESS_KEY_ID: bindings.secret(),
-        EXTENSION_ASSETS_S3_SECRET_ACCESS_KEY: bindings.secret(),
-        LOCAL_PACKAGES: bindings.r2({
-          name: "extension-packages-local",
-          dev: localS3
-        }),
-        LOCAL_ASSETS: bindings.r2({
-          name: "extension-assets-local",
-          dev: localS3
-        })
-      }
-    : isPreview
-      ? {}
-      : {
-          EXTENSION_PACKAGES_BASE_URL: bindings.text(
-            "https://api.fossbilling.net/extensions/v2"
-          ),
-          EXTENSION_PACKAGES_S3_ENDPOINT: bindings.text(b2Endpoint),
-          EXTENSION_PACKAGES_S3_BUCKET: bindings.text("fb-extensions-packages"),
-          EXTENSION_PACKAGES_S3_PREFIX: bindings.text("production"),
-          EXTENSION_ASSETS_PUBLIC_URL: bindings.text(
-            "https://extensions-assets.fossbilling.net"
-          ),
-          EXTENSION_ASSETS_S3_ENDPOINT: bindings.text(b2Endpoint),
-          EXTENSION_ASSETS_S3_BUCKET: bindings.text("fb-extensions-assets")
-        };
+  const environment = isPreview
+    ? "preview"
+    : mode === "development"
+      ? "development"
+      : "production";
 
   return {
     worker: {
@@ -62,7 +85,7 @@ export default defineConfig(({ isPreview, mode }) => {
       previewUrls: true,
       placement: { mode: "smart" },
       observability: {
-        ...(isPreview && { enabled: true }),
+        enabled: true,
         logs: { enabled: true },
         traces: { enabled: true },
         issues: { enabled: true }
@@ -80,40 +103,9 @@ export default defineConfig(({ isPreview, mode }) => {
         ? []
         : [triggers.scheduled({ schedule: "0 * * * *" })],
       env: {
-        ENVIRONMENT: bindings.text(
-          isLocal ? "development" : isPreview ? "preview" : "production"
-        ),
+        ENVIRONMENT: bindings.text(environment),
         EXTENSIONS_RETENTION_MODE: bindings.text("dry-run"),
-        EXTENSION_PACKAGES_MODE: bindings.text(
-          isLocal ? "local" : isPreview ? "disabled" : "enabled"
-        ),
-        EXTENSIONS_FRONTEND_URL: isLocal
-          ? bindings.secret()
-          : isPreview
-            ? bindings.text(
-                "https://staging-extensions.fossbilling.workers.dev"
-              )
-            : undefined,
-        EXTENSIONS_EMAIL_PROVIDER: isPreview
-          ? bindings.text("disabled")
-          : undefined,
-        M2M_ISSUER: isLocal
-          ? bindings.secret()
-          : isPreview
-            ? undefined
-            : bindings.text("https://auth.fossbilling.net"),
-        M2M_JWKS_URL: isLocal
-          ? bindings.secret()
-          : isPreview
-            ? undefined
-            : bindings.text(
-                "https://auth.fossbilling.net/.well-known/jwks.json"
-              ),
-        M2M_AUDIENCE: isLocal
-          ? bindings.secret()
-          : isPreview
-            ? undefined
-            : bindings.text("https://api.fossbilling.net"),
+        ...environmentBindings[environment],
         GITHUB_APP_CLIENT_ID: bindings.secret(),
         GITHUB_APP_INSTALLATION_ID: bindings.secret(),
         GITHUB_APP_PRIVATE_KEY: bindings.secret(),
@@ -142,10 +134,6 @@ export default defineConfig(({ isPreview, mode }) => {
         DOWNLOAD_BUCKET: bindings.r2({
           name: isPreview ? "api-preview-downloads" : "fossbilling-download"
         }),
-        EXTENSIONS_FRONTEND:
-          isPreview || isLocal
-            ? undefined
-            : bindings.worker({ worker: "extensions" }),
         PACKAGE_IMAGES: bindings.images({}),
         EXTENSION_WRITE_RATE_LIMITER: bindings.rateLimit({
           namespace: isPreview ? "2002" : "1002",
@@ -154,8 +142,7 @@ export default defineConfig(({ isPreview, mode }) => {
         PROFILE_CREATION_RATE_LIMITER: bindings.rateLimit({
           namespace: isPreview ? "2001" : "1001",
           simple: { limit: 3, period: 60 }
-        }),
-        ...packageStorage
+        })
       },
       // cf reconciles these classes with the deployed exports and migration tag.
       exports: {
