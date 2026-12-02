@@ -50,10 +50,7 @@ export default defineConfig(({ isPreview, mode }) => {
             "https://extensions-assets.fossbilling.net"
           ),
           EXTENSION_ASSETS_S3_ENDPOINT: bindings.text(b2Endpoint),
-          EXTENSION_ASSETS_S3_BUCKET: bindings.text("fb-extensions-assets"),
-          EXTENSION_PACKAGER_URL: bindings.text(
-            "https://fb-api-packager.netlify.app/.netlify/functions/extension-packager"
-          )
+          EXTENSION_ASSETS_S3_BUCKET: bindings.text("fb-extensions-assets")
         };
 
   return {
@@ -62,7 +59,7 @@ export default defineConfig(({ isPreview, mode }) => {
       compatibilityDate: "2026-10-01",
       entrypoint: "src/app/index.ts",
       workersDev: false,
-      previewUrls: true,
+      previewUrls: false,
       placement: { mode: "smart" },
       observability: {
         ...(isPreview && { enabled: true }),
@@ -70,7 +67,14 @@ export default defineConfig(({ isPreview, mode }) => {
         traces: { enabled: true },
         issues: { enabled: true }
       },
-      domains: ["api.fossbilling.net"],
+      domains: [
+        "api.fossbilling.net",
+        {
+          hostname: "api.fossbilling.foo",
+          production: false,
+          previews: true
+        }
+      ],
       // Preview uploads from Build Output do not support triggers.
       triggers: isPreview
         ? []
