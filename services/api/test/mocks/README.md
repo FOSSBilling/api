@@ -1,11 +1,12 @@
 # Test Mocks
 
-This directory contains mock data used across the test suite.
+- [`github-releases.ts`](github-releases.ts) contains GitHub release fixtures.
+- [`octokit.ts`](octokit.ts) provides shared GitHub client mocks.
 
-## Contents
-
-- `github-releases.ts` - Mock GitHub API release data
-
-## Usage
-
-Database tests run against a real local D1 (see `@cloudflare/vitest-plugin` and `test/utils/apply-migrations.ts`) rather than a mock adapter - see `test/services/extensions/v2/db-fixtures.ts` for seed/read helpers and `test/services/extensions/v2/db-interceptor.ts` for the handful of tests that need to inject a fault or a mid-request race. The v2 suites are split one file per route module and share `test/services/extensions/v2/harness.ts`, which owns migrations, the per-test database reset, the rate-limiter stub, and the GitHub request mock.
+Database tests use local D1 through `@cloudflare/vitest-plugin`. The
+[Extensions v2 harness](../services/extensions/v2/harness.ts) runs
+[migrations](../utils/apply-migrations.ts), resets the database between tests,
+and stubs rate-limit and GitHub calls. Use the
+[database fixtures](../services/extensions/v2/db-fixtures.ts) to seed or inspect
+rows and the [interceptor](../services/extensions/v2/db-interceptor.ts) to
+simulate database failures or races.

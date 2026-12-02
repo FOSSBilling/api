@@ -4,22 +4,20 @@
 
 Self-service extension publishing, developer-profile ownership, moderation, and browsing published extensions.
 
-This service owns the complete Extensions domain and its `DB_EXTENSIONS` schema. The separate Extensions site keeps OIDC/session state but reaches this domain through the generated HTTPS API client; it must not bind or migrate `DB_EXTENSIONS`.
-
-## Directory Identity
-
-Extensions and developers have generated UUIDv7 `id` primary keys and separate, globally unique `identifier` fields. Database relationships and machine publisher bindings use UUIDs. Public profile/extension paths use identifiers; the moderator-only `/developers/{id}/history` path uses the internal UUID so audit records remain accessible after profile deletion; `name` is the editable display name. Creation requests supply `identifier`, never the internal ID. The package manifest's `id` remains the public extension identifier.
+Only the API Worker binds and migrates `DB_EXTENSIONS`. The Extensions site manages its own OIDC sessions and accesses extension data through the generated HTTPS client.
 
 ## Endpoints
-
-Endpoints are not listed here. The service publishes its own contract:
 
 - **OpenAPI document:** `GET /extensions/v2/docs/openapi.json`
 - **Reference UI:** `GET /extensions/v2/docs`
 
 ## Directory Identity
 
-Extensions and developers have generated UUIDv7 `id` primary keys and separate, globally unique `identifier` fields. Database relationships and machine publisher bindings use UUIDs. Public profile/extension paths use identifiers; `name` is the editable display name. Creation requests supply `identifier`, never the internal ID. The package manifest's `id` remains the public extension identifier. Staged package sources record this explicitly as `extension_identifier`, because a package can be prepared before its directory listing exists.
+Extensions and developers have a generated UUIDv7 `id`, a globally unique public `identifier` and an editable display `name`. Creation requests supply `identifier`. Database relationships and machine publisher bindings use UUIDs.
+
+Public extension and developer URLs use identifiers. The moderator-only `/developers/{id}/history` route takes the developer UUID so audit records remain accessible after profile deletion.
+
+The package manifest's `id` is the public extension identifier. Staged package sources store it as `extension_identifier` because a package can be prepared before its listing exists.
 
 ## Manifest contract
 
@@ -33,7 +31,7 @@ API publishing fields `readme`, `source`, `download_url`, and `releases` remain 
 
 `author` is package attribution. `developer` identifies the authenticated owner and remains controlled by the API; an author field never grants ownership.
 
-Run the read-only `db/manifest-preflight.sql` query before deployment. It reports extension IDs and zero-based release indexes needing manual correction.
+Run the read-only [manifest preflight query](db/manifest-preflight.sql) before deployment. It reports extension IDs and zero-based release indexes needing manual correction.
 
 Migration `0029` fills a missing `requires.fossbilling` from the legacy minimum as a `>=` constraint, preserving existing PHP and module constraints. It also adds verified PHP constraints from the BTCPay 0.1.3–0.1.5 and OpenReceive 0.4.29 packages. Explicitly invalid values require correction using verified package metadata.
 
@@ -210,7 +208,7 @@ Reconcile and re-run; the migration touches nothing before these checks.
 
 ## Code layout
 
-See `AGENTS.md` for `routes/`, `db/`, `schemas/`, `github/`, and `middleware.ts`. This service is the reference layout for larger services.
+See the [API service layout](../../../../AGENTS.md#service-layout).
 
 ## Directory-built packages (local development)
 

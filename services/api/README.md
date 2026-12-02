@@ -1,34 +1,23 @@
 # FOSSBilling API Worker
 
+The API runs on Cloudflare Workers with [Hono](https://hono.dev).
+
 This service is an npm workspace. Run `npm ci` from the [repository root](../../README.md).
 The commands below run from `services/api` unless stated otherwise.
 
-This is the API service that acts as the central hub for FOSSBilling instances. It serves version checks, system-wide alerts, the extensions directory, preview builds, and release stats.
+## APIs
 
-The HTTP layer uses [Hono](https://hono.dev) and deploys to Cloudflare Workers. Shared packaging code and several platform capabilities use provider-neutral interfaces; database and specialised storage integrations still use Cloudflare bindings.
+| Service                                                    | Base path            | Purpose                                                         |
+| ---------------------------------------------------------- | -------------------- | --------------------------------------------------------------- |
+| [Versions](src/services/versions/v1/README.md)             | `/versions/v1`       | FOSSBilling releases and update metadata                        |
+| [Central Alerts](src/services/central-alerts/v1/README.md) | `/central-alerts/v1` | Notices for specific FOSSBilling versions                       |
+| [Extensions v2](src/services/extensions/v2/README.md)      | `/extensions/v2`     | Extension publishing, moderation and browsing                   |
+| [Extensions v1](src/services/extensions/v1/README.md)      | `/extensions/v1`     | Deprecated extension API. Badge URLs retire on 5 February 2027. |
+| [Previews](src/services/previews/v1/README.md)             | `/previews/v1`       | Lookup of FOSSBilling core preview builds                       |
+| [Stats](src/services/stats/v1/README.md)                   | `/stats/v1`          | Release charts and JSON using the shared release cache          |
 
-## What it does
-
-The worker exposes five services:
-
-- **Versions** (`/versions/v1`)
-  The source of truth for FOSSBilling updates. It fetches release data from GitHub, caches it for performance, and helps instances decide if they need to update.
-
-- **Central Alerts** (`/central-alerts/v1`)
-  Allows the project to push critical notifications to all FOSSBilling installations—useful for security hotfixes or major announcements.
-
-- **Extensions** (`/extensions/v1`, `/extensions/v2`)
-  Owns the complete Extensions domain and its `DB_EXTENSIONS` schema. `v2` is authoritative. `v1` is deprecated; its badge URLs retire on **5 February 2027** ([migration and retirement policy](src/services/extensions/v1/README.md)). The separate Extensions site keeps OIDC/session state but accesses this domain through the
-  generated HTTPS API client; it must not bind or migrate `DB_EXTENSIONS`.
-  See [`src/services/extensions/v2/README.md`](src/services/extensions/v2/README.md).
-
-- **Previews** (`/previews/v1`)
-  Resolves FOSSBilling preview builds — the current main preview and per-PR/per-commit builds produced by FOSSBilling/FOSSBilling's GitHub Actions workflows. Read-only; GitHub Actions and R2 are the sources of truth, not this service.
-  See [`src/services/previews/v1/README.md`](src/services/previews/v1/README.md).
-
-- **Stats** (`/stats/v1`)
-  Aggregates release data through the versions service's shared releases cache into charts and JSON; a cold cache can trigger a GitHub fetch through that shared path.
-  See [`src/services/stats/v1/README.md`](src/services/stats/v1/README.md).
+Extensions v2 and Previews v1 publish an OpenAPI document at `/docs/openapi.json`
+and a reference UI at `/docs`, both relative to the service's base path.
 
 ## Architecture
 
@@ -50,23 +39,7 @@ The API's Durable Object schedules and runs package jobs. It uses the shared ZIP
 processor with B2 storage and the Worker's `PACKAGE_IMAGES` binding. The shared
 processor accepts storage and image adapters for use in other runtimes.
 
-## APIs
-
-Each service documents its own endpoints and behaviour:
-
-| Service        | Base path                          | Docs                                                                                   |
-| -------------- | ---------------------------------- | -------------------------------------------------------------------------------------- |
-| Versions       | `/versions/v1`                     | [`src/services/versions/v1/README.md`](src/services/versions/v1/README.md)             |
-| Central Alerts | `/central-alerts/v1`               | [`src/services/central-alerts/v1/README.md`](src/services/central-alerts/v1/README.md) |
-| Stats          | `/stats/v1`                        | [`src/services/stats/v1/README.md`](src/services/stats/v1/README.md)                   |
-| Extensions     | `/extensions/v1`, `/extensions/v2` | [`src/services/extensions/v2/README.md`](src/services/extensions/v2/README.md)         |
-| Previews       | `/previews/v1`                     | [`src/services/previews/v1/README.md`](src/services/previews/v1/README.md)             |
-
-Extensions v2 and Previews v1 also publish a live OpenAPI document (`/extensions/v2/docs/openapi.json`, `/previews/v1/docs/openapi.json`) and a reference UI (`/extensions/v2/docs`, `/previews/v1/docs`).
-
 ## Configuration
-
-If you're running this yourself, you'll need a few things set up.
 
 ### Storage
 

@@ -2,9 +2,16 @@
 
 **Base Path:** `/versions/v1`
 
-Provides release metadata from the FOSSBilling GitHub repo. Responses are cached in `CACHE_KV` for 24 hours.
+Serves FOSSBilling release metadata from GitHub. Release data is cached in `CACHE_KV` for 24 hours.
 
-Successful GET responses are also edge-cached (Cache API, per-PoP) for 5 minutes, so repeat requests don't wake the Worker at all; the window deliberately bounds how long a post-`/update` refresh takes to become visible everywhere. Unused Authorization headers do not bypass this public cache. Non-200s bypass it, and 4xx/5xx responses are stamped `Cache-Control: no-store` so a transient failure can't be pinned client-side. `/`, `/latest`, and `/{version}` bodies vary by mirror trust (derived from `User-Agent`), which they declare with `Vary: User-Agent`; the internal edge cache canonicalizes that header into two mirror-trust classes before lookup and storage, so different clients in the same class reuse one entry.
+Successful public GET responses are edge-cached for five minutes. Cached
+responses can remain visible for that window after `/update`. Unused
+Authorization headers do not bypass the cache. Error responses use
+`Cache-Control: no-store`.
+
+`/`, `/latest` and `/{version}` use `Vary: User-Agent`. The edge cache
+shares one entry among clients that trust the download mirror and a second
+among clients that use GitHub download URLs.
 
 ## Authentication
 
@@ -139,7 +146,7 @@ When GitHub is unavailable and no cached data exists:
 
 ## Notes
 
-- All responses include a `stale` field that is `true` when cached data is served after a failed fetch.
+- `stale: true` indicates that a failed refresh fell back to cached release data.
 - `details` includes the GitHub HTTP status and error code when available.
 - GitHub App credentials are required for uncached GitHub reads; see [API configuration](../../../../README.md#github-app-authentication).
 - `DOWNLOAD_BUCKET` (R2 binding, shared with `previews/v1`) backs `download_url`/`digest` below.

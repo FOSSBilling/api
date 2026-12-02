@@ -30,7 +30,7 @@ npm run build:api
 
 ## Deployments
 
-GitHub Actions validates pull requests, deploys production and staging from `main`, and creates Previews for feature branches. 
+GitHub Actions validates pull requests, deploys production and staging from `main`, and creates Previews for feature branches.
 [CI workflow](.github/workflows/ci.yml) · [Deployment guide](services/api/README.md#deployment)
 
 `npm run cf-deploy` applies remote D1 migrations and deploys production.
