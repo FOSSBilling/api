@@ -2,7 +2,7 @@
 
 **Base Path:** `/central-alerts/v1`
 
-The Central Alerts service provides targeted notifications to FOSSBilling installations based on version ranges. This allows administrators to push important security alerts, update notices, or general announcements to specific versions of FOSSBilling.
+Serves notices targeted at FOSSBilling installations by version range.
 
 ## API Endpoints
 
@@ -68,7 +68,7 @@ When `limit` is usable the response adds a `pagination` object next to `alerts`:
 
 ## Alert Types
 
-The `type` field accepts: `success`, `info`, `warning`, `danger`
+The `type` field accepts `success`, `info`, `warning` and `danger`.
 
 ## Database
 
