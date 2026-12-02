@@ -1,6 +1,7 @@
 import { createAppAuth, type InstallationAuthOptions } from "@octokit/auth-app";
 import { Octokit } from "@octokit/core";
 import { request } from "@octokit/request";
+import { createPrivateKey } from "node:crypto";
 import type { PlatformContext } from "./context";
 import { GitHubError } from "./github-errors";
 
@@ -75,13 +76,20 @@ async function installationToken(
       cached.installationId !== installationId ||
       cached.privateKey !== privateKey
     ) {
+      // GitHub downloads PKCS#1 PEMs. The Worker's Web Crypto signer needs PKCS#8.
+      const pem = privateKey.replaceAll("\\n", "\n").trim();
+      const signingKey = pem.startsWith("-----BEGIN RSA PRIVATE KEY-----")
+        ? createPrivateKey(pem)
+            .export({ format: "pem", type: "pkcs8" })
+            .toString()
+        : pem;
       cached = {
         clientId,
         installationId,
         privateKey,
         authenticate: createAppAuth({
           appId: clientId,
-          privateKey,
+          privateKey: signingKey,
           installationId,
           request: request.defaults({ request: transport })
         })
