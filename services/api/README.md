@@ -247,14 +247,19 @@ resources. The directory's named `staging` Preview at
 `https://staging-extensions.fossbilling.workers.dev` uses HTTP API transport.
 Preview API cache invalidations also use HTTP (`EXTENSIONS_FRONTEND_URL`),
 because service bindings cannot target named Previews; production retains its
-private frontend service binding. The fixed API `staging` Preview at
-`https://staging-api.fossbilling.workers.dev` is refreshed on pushes to `main`, after
-validation and the artifact build. Its job verifies that the artifact is for the
-current `main` commit, applies staging migrations, and deploys the named API
-Preview. It checks the public extensions endpoint and sends
-`GET /previews/v1/pr/{number}` for a fresh, nonexistent PR. The lookup must return
-HTTP `404` with `error.code` set to `NOT_FOUND`. For a `503`, check the response
-for budget, GitHub App authentication, or upstream GitHub errors.
+private frontend service binding. Previews are available at
+`<preview-name>.api.fossbilling.foo` once the parent Worker deployment provisions
+the custom domain. The API keeps its `workers.dev` Preview URLs enabled during
+the Extensions staging cutover.
+
+The API's fixed `staging` Preview at `https://staging.api.fossbilling.foo` is
+refreshed on pushes to `main`, after validation and the artifact build. Its job
+verifies that the artifact is for the current `main` commit, applies staging
+migrations, and deploys the named API Preview. It checks the public extensions
+endpoint and sends `GET /previews/v1/pr/{number}` for a fresh, nonexistent PR.
+The lookup must return HTTP `404` with `error.code` set to `NOT_FOUND`. For a
+`503`, check the response for budget, GitHub App authentication, or upstream
+GitHub errors.
 Here `staging` is a named Preview, not a Git branch; its source is `main`.
 Register the directory's staging OAuth callback with the dedicated preview client
 before testing sign-in.
