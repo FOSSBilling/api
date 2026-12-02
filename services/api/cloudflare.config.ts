@@ -85,7 +85,10 @@ const environmentBindings = {
   }
 };
 
-const storageBindings = {
+const extensionWriteLimit = { limit: 60, period: 60 } as const;
+const profileCreationLimit = { limit: 3, period: 60 } as const;
+
+const resourceBindings = {
   production: {
     DB_CENTRAL_ALERTS: bindings.d1({
       id: "3a47f7fd-5eda-4754-9594-9de809ad7823"
@@ -93,7 +96,15 @@ const storageBindings = {
     DB_EXTENSIONS: bindings.d1({ id: "b99e8d34-4856-4f92-837d-5413869d3d83" }),
     AUTH_KV: bindings.kv({ id: "2750aba268824ff28fc8171cc75f4215" }),
     CACHE_KV: bindings.kv({ id: "0771957093ae481b9cd974ffa83f8263" }),
-    DOWNLOAD_BUCKET: bindings.r2({ name: "fossbilling-download" })
+    DOWNLOAD_BUCKET: bindings.r2({ name: "fossbilling-download" }),
+    EXTENSION_WRITE_RATE_LIMITER: bindings.rateLimit({
+      namespace: "1002",
+      simple: extensionWriteLimit
+    }),
+    PROFILE_CREATION_RATE_LIMITER: bindings.rateLimit({
+      namespace: "1001",
+      simple: profileCreationLimit
+    })
   },
   preview: {
     DB_CENTRAL_ALERTS: bindings.d1({
@@ -102,7 +113,15 @@ const storageBindings = {
     DB_EXTENSIONS: bindings.d1({ id: "951c630e-49ed-47d2-9eea-ae2aa2293be5" }),
     AUTH_KV: bindings.kv({ id: "5fd5ebd911844bbdae98c1b0006520f1" }),
     CACHE_KV: bindings.kv({ id: "7b0abe2477b54b5eae6ba15beb23b75c" }),
-    DOWNLOAD_BUCKET: bindings.r2({ name: "api-preview-downloads" })
+    DOWNLOAD_BUCKET: bindings.r2({ name: "api-preview-downloads" }),
+    EXTENSION_WRITE_RATE_LIMITER: bindings.rateLimit({
+      namespace: "2002",
+      simple: extensionWriteLimit
+    }),
+    PROFILE_CREATION_RATE_LIMITER: bindings.rateLimit({
+      namespace: "2001",
+      simple: profileCreationLimit
+    })
   }
 };
 
@@ -147,17 +166,9 @@ export default defineConfig(({ isPreview, mode }) => {
         GITHUB_APP_INSTALLATION_ID: bindings.secret(),
         GITHUB_APP_PRIVATE_KEY: bindings.secret(),
         ASSERTION_SIGNING_SECRET: bindings.secret(),
-        // Local development simulates the production storage bindings.
-        ...storageBindings[isPreview ? "preview" : "production"],
-        PACKAGE_IMAGES: bindings.images({}),
-        EXTENSION_WRITE_RATE_LIMITER: bindings.rateLimit({
-          namespace: isPreview ? "2002" : "1002",
-          simple: { limit: 60, period: 60 }
-        }),
-        PROFILE_CREATION_RATE_LIMITER: bindings.rateLimit({
-          namespace: isPreview ? "2001" : "1001",
-          simple: { limit: 3, period: 60 }
-        })
+        // Local development uses the production settings for local simulation.
+        ...resourceBindings[isPreview ? "preview" : "production"],
+        PACKAGE_IMAGES: bindings.images({})
       },
       // cf reconciles these classes with the deployed exports and migration tag.
       exports: {
