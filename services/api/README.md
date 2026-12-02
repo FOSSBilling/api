@@ -247,10 +247,9 @@ resources. The directory's named `staging` Preview at
 `https://staging-extensions.fossbilling.workers.dev` uses HTTP API transport.
 Preview API cache invalidations also use HTTP (`EXTENSIONS_FRONTEND_URL`),
 because service bindings cannot target named Previews; production retains its
-private frontend service binding. Previews are available at
+private frontend service binding. API Previews are served only on
 `<preview-name>.api.fossbilling.foo` once the parent Worker deployment provisions
-the custom domain. The API keeps its `workers.dev` Preview URLs enabled during
-the Extensions staging cutover.
+the custom domain.
 
 The API's fixed `staging` Preview at `https://staging.api.fossbilling.foo` is
 refreshed on pushes to `main`, after validation and the artifact build. Its job
