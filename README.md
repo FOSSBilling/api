@@ -1,16 +1,12 @@
 # FOSSBilling API
 
-The FOSSBilling API provides release metadata, extension data, central alerts,
-and preview build lookups. It runs on Cloudflare Workers. See the
-[service README](services/api/README.md) for endpoints and configuration.
+The FOSSBilling API provides release metadata, extension data, central alerts, and preview build lookups. It runs on Cloudflare Workers. See the [service README](services/api/README.md) for endpoints and configuration.
 
-[Extension packaging](libraries/extension-packaging) and
-[logging](libraries/logging) live in private npm workspaces.
+[Extension packaging](libraries/extension-packaging) and [logging](libraries/logging) live in private npm workspaces.
 
-## Local development
+## Local Development
 
-Use Node.js 26.12.0 or later in the 26.x series. Run the setup from the
-repository root.
+Use Node.js 26.12.0 or later in the 26.x series. Run the setup from the repository root.
 
 ```sh
 npm ci
@@ -20,9 +16,7 @@ npm run db:migrate:all:local --workspace @fossbilling/api
 npm run dev
 ```
 
-The API runs at `http://127.0.0.1:8787`. See the
-[local setup guide](services/api/README.md#local-setup) for credentials and
-configuration.
+The API runs at `http://127.0.0.1:8787`. See the [local setup guide](services/api/README.md#local-setup) for credentials and configuration.
 
 ## Checks
 
@@ -36,8 +30,7 @@ npm run build:api
 
 ## Deployments
 
-GitHub Actions validates pull requests, deploys production and staging from
-`main`, and creates Previews for feature branches.
+GitHub Actions validates pull requests, deploys production and staging from `main`, and creates Previews for feature branches. 
 [CI workflow](.github/workflows/ci.yml) · [Deployment guide](services/api/README.md#deployment)
 
 `npm run cf-deploy` applies remote D1 migrations and deploys production.
