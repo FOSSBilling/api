@@ -127,4 +127,5 @@ incomplete lookup. Main enrichment remains optional. These caps bound preview
 consumption, rather than guaranteeing remaining quota when other token consumers
 are busy. Raising them requires reviewing the shared token's quota allocation.
 
-The binding and SQLite Durable Object export are declared in `cloudflare.config.ts`.
+`cloudflare.config.ts` declares the SQLite-backed `PreviewGitHubBudget` Worker
+export. Each Preview gets its own loopback namespace.
