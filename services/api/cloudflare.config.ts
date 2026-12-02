@@ -59,7 +59,7 @@ export default defineConfig(({ isPreview, mode }) => {
       compatibilityDate: "2026-10-01",
       entrypoint: "src/app/index.ts",
       workersDev: false,
-      previewUrls: false,
+      previewUrls: true,
       placement: { mode: "smart" },
       observability: {
         ...(isPreview && { enabled: true }),
