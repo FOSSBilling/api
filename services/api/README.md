@@ -107,14 +107,13 @@ After `npm ci`, run `npm exec -- cf workers types` before opening the service in
 an editor or running `tsc` directly. It generates Worker types from `cloudflare.config.ts`
 into `.cloudflare/types/`. `npm run typecheck` generates the types automatically.
 
-1. Copy `.dev.vars.example` to `.dev.vars`. The example includes the loopback
-   storage settings for `cf dev` and placeholders for local authentication.
+1. Copy `.dev.vars.example` to `.dev.vars` and fill in the credentials for the
+   features you use. `cloudflare.config.ts` configures local R2 storage. You can
+   remove the old emulator entries from an existing `.dev.vars` file.
 
-   If you already have a `.dev.vars` file, replace its package and asset storage
-   settings with the local values from the example. Keep your authentication
-   credentials. Local machine publishing requires all three `M2M_*` values.
-   Use the example values for the central auth service, or set the issuer, JWKS
-   URL, and audience for your local setup.
+   Local machine publishing requires all three `M2M_*` values. Use the example
+   values for the central auth service, or set the issuer, JWKS URL, and audience
+   for your local setup.
 
 2. Apply migrations to the local D1 databases:
 

@@ -6,12 +6,15 @@ export const migrationDirectories = {
 };
 
 const b2Endpoint = "https://s3.eu-central-003.backblazeb2.com";
-const localS3 = {
-  experimentalS3Credentials: {
-    accessKeyId: "local-access-key",
-    secretAccessKey: "local-secret-key"
-  }
+const localApiOrigin = "http://127.0.0.1:8787";
+const localR2Url = `${localApiOrigin}/cdn-cgi/local/r2`;
+const localPackagesBucket = "extension-packages-local";
+const localAssetsBucket = "extension-assets-local";
+const localS3Credentials = {
+  accessKeyId: "local-access-key",
+  secretAccessKey: "local-secret-key"
 };
+const localS3 = { experimentalS3Credentials: localS3Credentials };
 
 const environmentBindings = {
   development: {
@@ -21,22 +24,34 @@ const environmentBindings = {
     M2M_ISSUER: bindings.secret(),
     M2M_JWKS_URL: bindings.secret(),
     M2M_AUDIENCE: bindings.secret(),
-    EXTENSION_PACKAGES_BASE_URL: bindings.secret(),
-    EXTENSION_PACKAGES_S3_ENDPOINT: bindings.secret(),
-    EXTENSION_PACKAGES_S3_BUCKET: bindings.secret(),
-    EXTENSION_PACKAGES_S3_ACCESS_KEY_ID: bindings.secret(),
-    EXTENSION_PACKAGES_S3_SECRET_ACCESS_KEY: bindings.secret(),
-    EXTENSION_ASSETS_PUBLIC_URL: bindings.secret(),
-    EXTENSION_ASSETS_S3_ENDPOINT: bindings.secret(),
-    EXTENSION_ASSETS_S3_BUCKET: bindings.secret(),
-    EXTENSION_ASSETS_S3_ACCESS_KEY_ID: bindings.secret(),
-    EXTENSION_ASSETS_S3_SECRET_ACCESS_KEY: bindings.secret(),
+    EXTENSION_PACKAGES_BASE_URL: bindings.text(
+      `${localApiOrigin}/extensions/v2`
+    ),
+    EXTENSION_PACKAGES_S3_ENDPOINT: bindings.text(`${localR2Url}/s3/`),
+    EXTENSION_PACKAGES_S3_BUCKET: bindings.text(localPackagesBucket),
+    EXTENSION_PACKAGES_S3_ACCESS_KEY_ID: bindings.text(
+      localS3Credentials.accessKeyId
+    ),
+    EXTENSION_PACKAGES_S3_SECRET_ACCESS_KEY: bindings.text(
+      localS3Credentials.secretAccessKey
+    ),
+    EXTENSION_ASSETS_PUBLIC_URL: bindings.text(
+      `${localR2Url}/public/${localAssetsBucket}`
+    ),
+    EXTENSION_ASSETS_S3_ENDPOINT: bindings.text(`${localR2Url}/s3/`),
+    EXTENSION_ASSETS_S3_BUCKET: bindings.text(localAssetsBucket),
+    EXTENSION_ASSETS_S3_ACCESS_KEY_ID: bindings.text(
+      localS3Credentials.accessKeyId
+    ),
+    EXTENSION_ASSETS_S3_SECRET_ACCESS_KEY: bindings.text(
+      localS3Credentials.secretAccessKey
+    ),
     LOCAL_PACKAGES: bindings.r2({
-      name: "extension-packages-local",
+      name: localPackagesBucket,
       dev: localS3
     }),
     LOCAL_ASSETS: bindings.r2({
-      name: "extension-assets-local",
+      name: localAssetsBucket,
       dev: localS3
     })
   },

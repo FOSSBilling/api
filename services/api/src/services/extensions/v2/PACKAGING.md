@@ -14,11 +14,11 @@ own package mode and storage.
 Run `npm run dev` from the repository root. The API and its package dispatcher
 run in the same `cf dev` session. Apply local migrations with
 `npm run db:migrate:all:local --workspace @fossbilling/api`. The API reads
-authentication and local storage settings from `services/api/.dev.vars`.
+local authentication settings from `services/api/.dev.vars`.
 Use `services/api/.dev.vars.example` to set up the file.
 
-The Cloudflare Vite plugin serves `extension-packages-local` and `extension-assets-local` through
-its [local R2 S3 API](https://developers.cloudflare.com/r2/local-development/).
+`services/api/cloudflare.config.ts` configures both local buckets. The Cloudflare
+Vite plugin serves them through its [local R2 S3 API](https://developers.cloudflare.com/r2/local-development/).
 Objects persist under `services/api/.cloudflare/state`. The API uses the same S3
 adapter for local and B2 storage. Local storage is unversioned. B2 cleanup
 requires an explicit version ID. HTTP storage and asset URLs are accepted
@@ -298,8 +298,7 @@ bindings, public URLs, B2 endpoints and bucket names, and
 | `EXTENSION_PACKAGES_S3_ENDPOINT`, `EXTENSION_PACKAGES_S3_BUCKET` | Private ZIP storage connection  |
 | `EXTENSION_ASSETS_S3_ENDPOINT`, `EXTENSION_ASSETS_S3_BUCKET`     | Public image storage connection |
 
-Store production B2 credentials as Worker secrets. Use the ignored `.dev.vars`
-for local credentials.
+Store production B2 credentials as Worker secrets.
 
 ### Before enabling production
 
