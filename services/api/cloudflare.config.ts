@@ -21,6 +21,7 @@ const environmentBindings = {
     EXTENSION_PACKAGES_MODE: bindings.text("local"),
     // The Vite plugin reads declared bindings from .dev.vars.
     EXTENSIONS_FRONTEND_URL: bindings.secret(),
+    EXTENSIONS_REVALIDATE_SECRET: bindings.secret(),
     M2M_ISSUER: bindings.secret(),
     M2M_JWKS_URL: bindings.secret(),
     M2M_AUDIENCE: bindings.secret(),
@@ -125,7 +126,6 @@ export default defineConfig(({ isPreview, mode }) => {
         GITHUB_APP_INSTALLATION_ID: bindings.secret(),
         GITHUB_APP_PRIVATE_KEY: bindings.secret(),
         ASSERTION_SIGNING_SECRET: bindings.secret(),
-        EXTENSIONS_REVALIDATE_SECRET: bindings.secret(),
         DB_CENTRAL_ALERTS: bindings.d1({
           id: isPreview
             ? "2a01de94-a555-4602-9f3f-61c1985752db"

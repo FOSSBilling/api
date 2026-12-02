@@ -74,7 +74,7 @@ Package storage configuration is listed in [PACKAGING.md](src/services/extension
 - `GITHUB_APP_PRIVATE_KEY`: GitHub's downloaded App private key (PEM), stored as a secret.
 - `ASSERTION_SIGNING_SECRET`: Shared HMAC secret used to verify the short-lived bearer assertions minted by the Extensions site. Configure the same value in both Workers; it is never sent to clients.
 - `ASSERTION_SIGNING_SECRET_PREVIOUS`: Optional previous HMAC secret accepted during a signing-key rotation.
-- `EXTENSIONS_REVALIDATE_SECRET`: Bearer token used for the Extensions site's `POST /api/revalidate`, sent through the `EXTENSIONS_FRONTEND` service binding in production or over HTTP in Previews. Configure the same value in the API and its target directory deployment; it is never sent to browser clients.
+- `EXTENSIONS_REVALIDATE_SECRET`: Optional bearer token for the Extensions site's `POST /api/revalidate`. Configure the same value in both Workers to purge cached pages after a write. The API sends the token to the Extensions Worker through the `EXTENSIONS_FRONTEND` service binding in production and over HTTP in Previews.
 - `EXTENSIONS_FRONTEND_URL`: Directory origin used for HTTP cache invalidation when there is no `EXTENSIONS_FRONTEND` service binding. Previews use the staging directory origin from `cloudflare.config.ts`. Set this in `.dev.vars` to reach a local Extensions Worker.
 - `EXTENSIONS_EMAIL_PROVIDER`: Production secret managed in the Worker dashboard. Local development and Previews skip sending. Use `mxroute` or `resend` to send moderator notification emails in production, or unset/`disabled` to skip sending.
 - `EXTENSIONS_EMAIL_FROM`: Sender address for notification emails (default `noreply@fossbilling.org`).
