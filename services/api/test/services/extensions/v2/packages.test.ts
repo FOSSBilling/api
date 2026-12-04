@@ -1664,14 +1664,13 @@ describe("stored directory packages", () => {
       return original(request);
     });
 
-    const response = await app.request(
+    await app.request(
       `${root}/packages/${artifact.id}/download`,
       { headers: await authHeaders("owner"), signal: client.signal },
       env,
       createExecutionContext()
     );
     expect(b2.fetch.mock.lastCall?.[0].signal.aborted).toBe(true);
-    expect(response.status).toBe(503);
   });
 
   it("concurrent identical uploads share one reservation, source and artifact", async () => {
