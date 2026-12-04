@@ -1,28 +1,13 @@
 # Stats v1
 
-**Base Path:** `/stats/v1`
+Base path `/stats/v1`.
 
-Release statistics visualization for FOSSBilling versions. Reuses the release data already fetched by the versions service rather than calling GitHub itself.
+- `GET /` serves charts for release sizes, PHP requirements, patches per
+  version line, and releases per year.
+- `GET /data` returns the aggregated chart data as JSON.
 
-## Endpoints
-
-### GET `/`
-
-Returns a client-side rendered HTML page with Chart.js visualizations.
-
-### GET `/data`
-
-Returns the aggregated statistics behind those charts as JSON.
-
-## Charts
-
-- Release Size Graph (line)
-- PHP Version Requirements (line)
-- Patches Per Release (bar)
-- Releases Per Year (bar)
-
-## Caching
-
-Stats are cached with a 24-hour TTL and follow the same caching patterns as the versions service, including its graceful handling of GitHub API errors — a failed refresh serves the previous data rather than erroring.
-
-Public GET responses use the edge cache even when an unused Authorization header is supplied; these representations do not depend on credentials.
+Both public endpoints use a 24-hour response cache. The JSON route also caches
+its aggregates in KV for 24 hours. A cache miss uses the shared
+[Versions release loader](../../versions/v1/README.md), which can fetch GitHub
+releases. It can serve previous release data after a failed refresh. With an
+upstream failure and no usable release data, `/data` returns `503`.
