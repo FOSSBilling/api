@@ -7,7 +7,7 @@
   "scripts": {
     "cf-deploy": "npm run db:migrate:all:remote && cf deploy --mode production",
     "cf-preview": "cf previews deploy --mode preview",
-    "dev": "cf dev --mode development",
+    "dev": "cf dev",
     "db:generate:extensions": "drizzle-kit generate --config drizzle.extensions.config.ts",
     "db:generate:central-alerts": "drizzle-kit generate --config drizzle.central-alerts.config.ts",
     "db:migrate:extensions-v2:local": "node scripts/migrate-d1.ts local DB_EXTENSIONS",

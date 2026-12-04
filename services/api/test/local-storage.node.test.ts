@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { parseEnv } from "node:util";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { URL } from "node:url";
@@ -8,12 +7,12 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { b2ObjectStore } from "@fossbilling/extension-packaging/adapters/b2";
 import { sha256 } from "@fossbilling/extension-packaging/checksum";
+import config from "../cloudflare.config";
 
 let server: ViteDevServer;
 let port: number;
 const fixture = mkdtempSync(join(tmpdir(), "api-local-storage-"));
 const example = new URL("../.dev.vars.example", import.meta.url);
-const defaults = parseEnv(readFileSync(example, "utf8"));
 beforeAll(async () => {
   copyFileSync(example, join(fixture, ".dev.vars"));
   vi.stubEnv("CLOUDFLARE_DEV_REGISTRY_PATH", join(fixture, "registry"));
@@ -37,7 +36,7 @@ afterAll(async () => {
   rmSync(fixture, { recursive: true, force: true });
 });
 
-it("loads the local package settings from .dev.vars in the Worker", async () => {
+it("uses the configured local storage defaults in the Worker", async () => {
   const response = await fetch(
     `http://127.0.0.1:${port}/extensions/v2/packaging-jobs/${crypto.randomUUID()}`
   );
@@ -46,7 +45,11 @@ it("loads the local package settings from .dev.vars in the Worker", async () => 
 });
 
 it("shares local S3 objects between clients, serves icons and removes objects on cleanup", async () => {
-  const env: NodeJS.ProcessEnv = { ...defaults, ENVIRONMENT: "development" };
+  const local = config({ isPreview: false, mode: "development" }).worker.env;
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, binding] of Object.entries(local)) {
+    if (binding.type === "text") env[name] = binding.value;
+  }
   for (const name of [
     "EXTENSION_PACKAGES_S3_ENDPOINT",
     "EXTENSION_ASSETS_S3_ENDPOINT",

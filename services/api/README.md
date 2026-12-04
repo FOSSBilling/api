@@ -64,8 +64,9 @@ settings as Cloudflare Workers secrets under **Settings > Variables and Secrets*
 Production deploys preserve existing Worker secrets, including the MXroute
 server and username when that provider is configured.
 
-For local development, put operational values and credentials in the ignored
-`.dev.vars` file. Document variable names and placeholders, not production values.
+For local development, the Vite plugin reads values from the ignored `.dev.vars`
+file for secret bindings declared in `cloudflare.config.ts`. Use placeholders
+in committed examples.
 Package storage configuration is listed in [PACKAGING.md](src/services/extensions/v2/PACKAGING.md).
 
 - `GITHUB_APP_CLIENT_ID`: Client ID of the FOSSBilling Integrations GitHub App.
@@ -73,7 +74,7 @@ Package storage configuration is listed in [PACKAGING.md](src/services/extension
 - `GITHUB_APP_PRIVATE_KEY`: GitHub's downloaded App private key (PEM), stored as a secret.
 - `ASSERTION_SIGNING_SECRET`: Shared HMAC secret used to verify the short-lived bearer assertions minted by the Extensions site. Configure the same value in both Workers; it is never sent to clients.
 - `ASSERTION_SIGNING_SECRET_PREVIOUS`: Optional previous HMAC secret accepted during a signing-key rotation.
-- `EXTENSIONS_REVALIDATE_SECRET`: Bearer token used for the Extensions site's `POST /api/revalidate`, sent through the `EXTENSIONS_FRONTEND` service binding in production or over HTTP in Previews. Configure the same value in the API and its target directory deployment; it is never sent to browser clients.
+- `EXTENSIONS_REVALIDATE_SECRET`: Optional bearer token for the Extensions site's `POST /api/revalidate`. Configure the same value in both Workers to purge cached pages after a write. The API sends the token to the Extensions Worker through the `EXTENSIONS_FRONTEND` service binding in production and over HTTP in Previews.
 - `EXTENSIONS_FRONTEND_URL`: Directory origin used for HTTP cache invalidation when there is no `EXTENSIONS_FRONTEND` service binding. Previews use the staging directory origin from `cloudflare.config.ts`. Set this in `.dev.vars` to reach a local Extensions Worker.
 - `EXTENSIONS_EMAIL_PROVIDER`: Production secret managed in the Worker dashboard. Local development and Previews skip sending. Use `mxroute` or `resend` to send moderator notification emails in production, or unset/`disabled` to skip sending.
 - `EXTENSIONS_EMAIL_FROM`: Sender address for notification emails (default `noreply@fossbilling.org`).
@@ -106,14 +107,13 @@ After `npm ci`, run `npm exec -- cf workers types` before opening the service in
 an editor or running `tsc` directly. It generates Worker types from `cloudflare.config.ts`
 into `.cloudflare/types/`. `npm run typecheck` generates the types automatically.
 
-1. Copy `.dev.vars.example` to `.dev.vars`. The example includes the loopback
-   storage settings for `cf dev` and placeholders for local authentication.
+1. Copy `.dev.vars.example` to `.dev.vars` and fill in the credentials for the
+   features you use. `cloudflare.config.ts` configures local R2 storage. You can
+   remove the old emulator entries from an existing `.dev.vars` file.
 
-   If you already have a `.dev.vars` file, replace its package and asset storage
-   settings with the local values from the example. Keep your authentication
-   credentials. Local machine publishing requires all three `M2M_*` values.
-   Use the example values for the central auth service, or set the issuer, JWKS
-   URL, and audience for your local setup.
+   Local machine publishing requires all three `M2M_*` values. Use the example
+   values for the central auth service, or set the issuer, JWKS URL, and audience
+   for your local setup.
 
 2. Apply migrations to the local D1 databases:
 
@@ -206,6 +206,8 @@ shared staging databases.
    in `cloudflare.config.ts`.
 
 3. Configure Preview runtime secrets in the API Worker's **Previews Base** settings.
+   Cloudflare copies Base secrets when it creates a Preview. Update existing
+   Previews separately when rotating their secrets.
    Use separate assertion-signing and revalidation secrets, matching both with
    the directory's named `staging` Preview. Set all three `GITHUB_APP_*` values,
    selecting the preview private key (see [GitHub App authentication](#github-app-authentication)). Set M2M issuer,
@@ -214,7 +216,7 @@ shared staging databases.
 4. Configure required checks for the validation/build jobs, then disable the
    API's Cloudflare Workers Builds Git integration to avoid duplicate deployments.
 
-The workflow compiles the branch's Preview settings into the artifact. Each Preview
+The workflow builds each branch's Preview variables into the artifact. Each Preview
 receives isolated Durable Object state; the data bindings above are shared staging
 resources. The directory's named `staging` Preview at
 `https://staging-extensions.fossbilling.workers.dev` uses HTTP API transport.
