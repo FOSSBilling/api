@@ -32,7 +32,7 @@
     "@octokit/auth-app": "8.3.1",
     "@octokit/core": "7.0.8",
     "@octokit/request": "10.0.19",
-    "@scalar/hono-api-reference": "0.12.27",
+    "@scalar/hono-api-reference": "0.12.28",
     "@zeropress/svg-hush": "0.1.1",
     "badge-maker": "6.0.0",
     "better-auth": "^1.7.14",
