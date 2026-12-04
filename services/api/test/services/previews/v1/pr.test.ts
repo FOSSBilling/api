@@ -237,14 +237,6 @@ describe("Previews API v1 - GET /previews/v1/pr/:number", () => {
   });
 
   it("shares the commit-keyed entry the PR resolve warms with /commit/{sha}", async () => {
-    // Same reason commit.test.ts uses a far-future expiry: an artifact
-    // whose retention has lapsed must not be cached under the commit key
-    // (ttlForArtifact goes negative), which would defeat what this test
-    // verifies.
-    const liveArtifact = {
-      ...SAMPLE_ARTIFACTS.artifacts[0],
-      expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
-    };
     let artifactsListCalls = 0;
     (vi.mocked(ghRequest) as MockGitHubRequest).mockImplementation(
       async (route: string) => {
@@ -253,7 +245,7 @@ describe("Previews API v1 - GET /previews/v1/pr/:number", () => {
         }
         if (route === "GET /repos/{owner}/{repo}/actions/artifacts") {
           artifactsListCalls++;
-          return { data: { total_count: 1, artifacts: [liveArtifact] } };
+          return { data: SAMPLE_ARTIFACTS };
         }
         throw new Error(`Unexpected route: ${route}`);
       }

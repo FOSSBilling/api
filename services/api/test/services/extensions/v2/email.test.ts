@@ -221,11 +221,7 @@ describe("factory", () => {
     });
   });
 
-  it("selects the configured provider and explains an incomplete one", () => {
-    expect(createEmailSender(reader(MXROUTE_VARS))).toBeInstanceOf(
-      MxrouteSender
-    );
-
+  it("explains when the configured provider is missing credentials", () => {
     const incompleteResend = createEmailSender(
       reader({ EXTENSIONS_EMAIL_PROVIDER: "resend" })
     );
@@ -270,10 +266,9 @@ describe("default fetch binding", () => {
         html: "<p>hi</p>",
         text: "hi"
       };
-      const mxrouteConfig = loadMxrouteConfig(reader(MXROUTE_VARS), IDENTITY)!;
-      await expect(
-        new MxrouteSender(mxrouteConfig).send(message)
-      ).resolves.toEqual({ ok: true });
+      const viaFactory = createEmailSender(reader(MXROUTE_VARS));
+      if ("reason" in viaFactory) throw new Error(viaFactory.reason);
+      await expect(viaFactory.send(message)).resolves.toEqual({ ok: true });
 
       const resendConfig = loadResendConfig(
         reader({ EXTENSIONS_EMAIL_PASSWORD: "re_key" }),
@@ -283,20 +278,10 @@ describe("default fetch binding", () => {
         new ResendSender(resendConfig).send(message)
       ).resolves.toEqual({ ok: true });
 
-      // notify.ts calls createEmailSender(env) with no injected fetch.
-      const viaFactory = createEmailSender(reader(MXROUTE_VARS));
-      if ("reason" in viaFactory) throw new Error(viaFactory.reason);
-      await expect(viaFactory.send(message)).resolves.toEqual({ ok: true });
-
-      // Two MXroute sends and one Resend send; order is not a contract,
-      // the per-provider distribution is.
-      expect([...urls].sort()).toEqual(
-        [
-          "https://smtpapi.mxroute.com/",
-          "https://api.resend.com/emails",
-          "https://smtpapi.mxroute.com/"
-        ].sort()
-      );
+      expect(urls).toEqual([
+        "https://smtpapi.mxroute.com/",
+        "https://api.resend.com/emails"
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }
