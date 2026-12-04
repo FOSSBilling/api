@@ -54,6 +54,9 @@ export default defineConfig({
     })
   ],
   test: {
+    // Match the production bundle when loading semver under the new module registry.
+    deps: { optimizer: { ssr: { enabled: true, include: ["semver"] } } },
+
     // Deliberately NOT using `setupFiles` for migrations: importing
     // anything from "cloudflare:test" inside a setupFiles script breaks
     // vi.mock() for unrelated test files in this version of

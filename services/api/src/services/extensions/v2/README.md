@@ -119,6 +119,8 @@ Assertions use HS256 with issuer `fossbilling-extensions`, audience `fossbilling
 
 `PUT /users/me/identity` requires purpose `identity-sync` plus a `body_sha256` claim holding the lowercase hex SHA-256 of the exact UTF-8 JSON request bytes. The site must hash the same bytes it sends. Identity proofs return 403 on other routes; missing/invalid credentials return 401; schema failures return 422. Membership expiry is capped at one hour.
 
+GitHub organization evidence requires a future RFC 3339 expiry with a `Z` or numeric UTC offset. Seconds must be `00` through `59`, and the optional fraction may contain up to nine digits. The API discards evidence with invalid or expired timestamps and stores accepted expiries in UTC at millisecond precision.
+
 ### Rotating the shared secret
 
 `ASSERTION_SIGNING_SECRET_PREVIOUS` is accepted only as a temporary rotation window:

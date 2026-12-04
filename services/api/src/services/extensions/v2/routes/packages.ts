@@ -574,7 +574,10 @@ export function registerPackageRoutes(app: ExtensionsV2App) {
               }
             });
           }
-          const body = await packageStore(c)!.get(row.object_id, row.sha256);
+          const body = await packageStore(c, c.req.raw.signal)!.get(
+            row.object_id,
+            row.sha256
+          );
           if (!body)
             throw new PackageError(
               "PACKAGE_UNAVAILABLE",

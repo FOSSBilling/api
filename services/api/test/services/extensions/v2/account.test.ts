@@ -192,13 +192,17 @@ describe("Extensions API v2", () => {
       );
     });
 
-    it("does not extend a shorter signed membership expiry", async () => {
-      const expiry = new Date(Date.now() + 60000).toISOString();
+    it("stores a shorter signed expiry with an offset at millisecond precision", async () => {
+      const expiresAt = Date.now() + 60_000;
+      const expiry = new Date(expiresAt).toISOString();
+      const offsetExpiry = new Date(expiresAt + 330 * 60_000)
+        .toISOString()
+        .replace(/Z$/, "456789+05:30");
       expect(
         (
           await syncIdentity("short-evidence", {
             ...identity,
-            github_orgs_expires_at: expiry
+            github_orgs_expires_at: offsetExpiry
           })
         ).status
       ).toBe(200);
@@ -320,7 +324,12 @@ describe("Extensions API v2", () => {
     it.each([
       ["an impossible calendar day", "2099-02-30T00:00:00.000Z"],
       ["an out-of-range hour", "2099-01-01T24:00:00.000Z"],
-      ["an out-of-range offset", "2099-01-01T00:00:00.000+24:00"]
+      ["an out-of-range offset", "2099-01-01T00:00:00.000+24:00"],
+      ["a leap second", "2099-01-01T00:00:60Z"],
+      [
+        "a fraction beyond nanosecond precision",
+        "2099-01-01T00:00:00.1234567890Z"
+      ]
     ])(
       "does not treat %s as usable organization evidence",
       async (_description, github_orgs_expires_at) => {

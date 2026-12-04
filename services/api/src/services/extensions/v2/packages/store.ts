@@ -4,8 +4,8 @@ import type { Context } from "hono";
 import { b2ObjectStore } from "@fossbilling/extension-packaging/adapters/b2";
 import { getPlatform } from "../../../../lib/middleware";
 
-export function packageStore(c: Context) {
-  return configuredPackageStore((name) => getPlatform(c).getEnv(name));
+export function packageStore(c: Context, signal?: AbortSignal) {
+  return configuredPackageStore((name) => getPlatform(c).getEnv(name), signal);
 }
 
 export function packageModeEnabled(
@@ -18,7 +18,8 @@ export function packageModeEnabled(
 }
 
 export function configuredPackageStore(
-  getEnv: (name: string) => string | undefined
+  getEnv: (name: string) => string | undefined,
+  signal?: AbortSignal
 ): PackageUploadStore | null {
   const environment = getEnv("ENVIRONMENT");
   if (!packageModeEnabled(getEnv("EXTENSION_PACKAGES_MODE"), environment))
@@ -53,7 +54,7 @@ export function configuredPackageStore(
       );
     }
   }
-  const packages = b2ObjectStore(getEnv, "packages");
+  const packages = b2ObjectStore(getEnv, "packages", signal);
   const assets = b2ObjectStore(getEnv, "assets");
   const storeFor = (key: string) =>
     key.startsWith("extensions/") ? assets : packages;
