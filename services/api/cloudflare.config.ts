@@ -76,7 +76,6 @@ const environmentBindings = {
     ),
     EXTENSION_PACKAGES_S3_ENDPOINT: bindings.text(b2Endpoint),
     EXTENSION_PACKAGES_S3_BUCKET: bindings.text("fb-extensions-packages"),
-    EXTENSION_PACKAGES_S3_PREFIX: bindings.text("production"),
     EXTENSION_ASSETS_PUBLIC_URL: bindings.text(
       "https://extensions-assets.fossbilling.net"
     ),
