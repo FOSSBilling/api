@@ -1,156 +1,61 @@
-# Versions Service
+# Versions v1
 
-**Base Path:** `/versions/v1`
-
-Serves FOSSBilling release metadata from GitHub. Release data is cached in `CACHE_KV` for 24 hours.
-
-Successful public GET responses are edge-cached for five minutes. Cached
-responses can remain visible for that window after `/update`. Unused
-Authorization headers do not bypass the cache. Error responses use
-`Cache-Control: no-store`.
-
-`/`, `/latest` and `/{version}` use `Vary: User-Agent`. The edge cache
-shares one entry among clients that trust the download mirror and a second
-among clients that use GitHub download URLs.
-
-## Authentication
-
-`/update` requires a bearer token stored in `AUTH_KV` under `UPDATE_TOKEN`.
+Base path `/versions/v1`. Serves release and update metadata from GitHub.
 
 ## Endpoints
 
-### GET `/`
+| GET path                     | `result` on success                                    |
+| ---------------------------- | ------------------------------------------------------ |
+| `/`                          | Release objects keyed by version                       |
+| `/latest` or `/{version}`    | Newest release by SemVer, or the requested release     |
+| `/build_changelog/{current}` | Combined changelog for newer releases, newest first    |
+| `/count`                     | Number of available releases                           |
+| `/update`                    | Confirmation that fresh release data was written to KV |
 
-Returns all available releases.
-
-**Request:**
-
-```http
-GET /versions/v1
-```
-
-**Response:**
-
-```json
-{
-  "result": {
-    "0.6.0": {
-      "version": "0.6.0",
-      "released_on": "2023-04-01T00:00:00Z",
-      "minimum_php_version": "8.1",
-      "download_url": "https://download.fossbilling.org/releases/0.6.0/FOSSBilling-0.6.0.zip",
-      "size_bytes": 15485760,
-      "is_prerelease": false,
-      "github_release_id": 987654321,
-      "changelog": "## 0.6.0\n- New features...",
-      "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-    }
-  },
-  "error_code": 0,
-  "message": null,
-  "stale": false
-}
-```
-
-### GET `/:version`
-
-Get details for a specific release. Use `latest` for the newest release.
-
-**Request:**
-
-```http
-GET /versions/v1/0.6.0
-GET /versions/v1/latest
-```
-
-**Response:** Uses the same envelope as the `GET /` response (`result`, `error_code`, `message`, `stale`), but `result` contains a single version object (the same schema as a value from the `GET /` `result` map).
-
-### GET `/build_changelog/:current`
-
-Returns a combined changelog for all releases greater than `:current` (in semantic version order).
-
-**Request:**
-
-```http
-GET /versions/v1/build_changelog/0.5.0
-```
-
-**Response:**
+Successful public reads return `result`, `error_code: 0`, `message: null` and
+`stale`. A release object has the following fields.
 
 ```json
 {
-  "result": "## 0.6.0\n- New features...\n\n## 0.5.5\n- Bug fixes...",
-  "error_code": 0,
-  "message": null,
-  "stale": false
+  "version": "0.8.9",
+  "released_on": "2026-10-23T18:03:20Z",
+  "minimum_php_version": "8.3",
+  "download_url": "https://download.fossbilling.org/releases/0.8.9/FOSSBilling-0.8.9.zip",
+  "size_bytes": 30614584,
+  "is_prerelease": false,
+  "github_release_id": 402664697,
+  "changelog": "## 0.8.9",
+  "digest": "sha256:f0b1ac0b59b119c3ccccebd4318a5a6e8e5fcb962dec55b272d42372c9e3dbd4"
 }
 ```
 
-### GET `/count`
+The example shortens the changelog. The digest comes from R2 metadata for
+mirrored downloads and from the GitHub asset for GitHub downloads. A missing
+digest is `null`.
 
-Returns the total count of available releases.
+## Caching and downloads
 
-**Request:**
+Release data is stored in `CACHE_KV` for 24 hours. Successful public responses
+are edge-cached for five minutes and may stay visible for that window after
+`/update`. The public cache is shared across authorization header values.
+Error responses use `Cache-Control: no-store`.
 
-```http
-GET /versions/v1/count
-```
+`/`, `/latest` and `/{version}` send `Vary: User-Agent`. When a mirror exists,
+FOSSBilling clients at 0.8.7 or later receive the R2 URL and its digest. Other
+clients receive the GitHub asset URL. The edge cache groups clients by these
+two behaviours. Releases before 0.8.0 are served from GitHub.
 
-**Response:**
+## Refresh and errors
 
-```json
-{
-  "result": 51,
-  "error_code": 0,
-  "message": null,
-  "stale": false
-}
-```
+`GET /update` requires a bearer token stored as `UPDATE_TOKEN` in `AUTH_KV`.
+It returns `500` when a refresh cannot write usable fresh data. A successful
+write with incomplete upstream data can include a warning.
 
-### GET `/update`
+Public reads can return `stale: true` when refresh fails and previous release
+data is available. If GitHub fails and no cached data can be served, public
+reads return `503`. Otherwise, an invalid changelog version returns `400` and
+a missing release returns `404`. Errors include `result: null`, `error_code`
+and `message`. GitHub errors can also include `details.http_status` and
+`details.error_code`.
 
-Refreshes the cached release data. Requires bearer auth.
-The endpoint reports success after writing fresh release data to the cache. A failed refresh, including a refresh that only finds stale or empty results, returns HTTP `500` with `error_code: 500`. If the refresh falls back to the previous release data, the error includes `stale: true`. A failed KV write uses the message `Failed to write releases cache`. Public read endpoints can still serve cached release data.
-
-**Request:**
-
-```http
-GET /versions/v1/update
-Authorization: Bearer YOUR_UPDATE_TOKEN
-```
-
-## Error Responses
-
-When a version is not found:
-
-```json
-{
-  "result": null,
-  "error_code": 404,
-  "message": "FOSSBilling version 0.999.0 does not appear to exist."
-}
-```
-
-When GitHub is unavailable and no cached data exists:
-
-```json
-{
-  "result": null,
-  "error_code": 503,
-  "message": "Unable to fetch releases and no cached data available",
-  "details": {
-    "http_status": 403,
-    "error_code": "rate_limit_error"
-  }
-}
-```
-
-## Notes
-
-- On public reads, `stale: true` indicates that a failed refresh fell back to cached release data.
-- `details` includes the GitHub HTTP status and error code when available.
-- GitHub App credentials are required for uncached GitHub reads; see [API configuration](../../../../README.md#github-app-authentication).
-- `DOWNLOAD_BUCKET` (R2 binding, shared with `previews/v1`) backs `download_url`/`digest` below.
-- Releases before 0.5.0 read `src/composer.json`; newer releases use `composer.json`.
-- `download_url` is `download.fossbilling.org` when the release has been mirrored to R2 and the requesting client's own version trusts that host (see `Update::$allowedDownloadPrefixes` in FOSSBilling/FOSSBilling) - github.com has no AAAA record, so IPv6-only hosts can't reach a GitHub asset URL. It falls back to the GitHub asset URL otherwise. Mirroring began at 0.8.0, so releases before that are never looked up in R2 at all.
-- `digest` is the SHA-256 digest of the release zip (`sha256:<hex>`). It's read from the R2 object's metadata when mirrored (set by CI from the exact uploaded file); otherwise it's GitHub's asset digest, or `null` if GitHub hasn't computed one.
+For uncached reads and refreshes, see the [GitHub App setup](../../../../README.md#github-app-authentication).

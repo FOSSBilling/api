@@ -45,7 +45,10 @@ function failure(c: Context, error: unknown) {
       { error: { code: error.code, message: error.message } },
       error.status
     );
-  console.error("[packages] Package operation failed");
+  const { signal } = c.req.raw;
+  if (!signal.aborted || error !== signal.reason) {
+    console.error("[packages] Package operation failed");
+  }
   return c.json(
     {
       error: {
@@ -574,7 +577,10 @@ export function registerPackageRoutes(app: ExtensionsV2App) {
               }
             });
           }
-          const body = await packageStore(c)!.get(row.object_id, row.sha256);
+          const body = await packageStore(c, c.req.raw.signal)!.get(
+            row.object_id,
+            row.sha256
+          );
           if (!body)
             throw new PackageError(
               "PACKAGE_UNAVAILABLE",

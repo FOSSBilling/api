@@ -42,56 +42,30 @@ export type UserRecord = {
   deletedAt: string | null;
 };
 
+// Require the wire format and reject leap seconds, which Temporal folds to :59.
 const RFC3339_TIMESTAMP =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
-function isFutureGithubOrgsExpiry(
-  value: string | null | undefined,
+function futureGithubOrgsExpiryMs(
+  value: string | null,
   now = Date.now()
-): boolean {
-  if (!value) return false;
-
-  const match = RFC3339_TIMESTAMP.exec(value);
-  if (!match) return false;
-
-  // Date.parse normalizes out-of-range fields instead of rejecting them
-  // (2025-02-30 becomes 2025-03-02, 24:00 rolls to the next day), so a
-  // malformed central-auth timestamp would otherwise be accepted as usable,
-  // future membership evidence. Round-tripping through Date.UTC and checking
-  // every field survived is equivalent to validating them by hand, and gets
-  // month lengths and leap years from the platform rather than a table here.
-  const [year, month, day, hour, minute, second] = match
-    .slice(1, 7)
-    .map(Number);
-  const roundTrip = new Date(
-    Date.UTC(year, month - 1, day, hour, minute, second)
-  );
-  if (
-    roundTrip.getUTCFullYear() !== year ||
-    roundTrip.getUTCMonth() !== month - 1 ||
-    roundTrip.getUTCDate() !== day ||
-    roundTrip.getUTCHours() !== hour ||
-    roundTrip.getUTCMinutes() !== minute ||
-    roundTrip.getUTCSeconds() !== second
-  ) {
-    return false;
+): number | null {
+  if (value === null || !RFC3339_TIMESTAMP.test(value)) return null;
+  try {
+    const expiresAt = Temporal.Instant.from(value).epochMilliseconds;
+    return expiresAt > now ? expiresAt : null;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
   }
-
-  // The offset is applied by Date.parse below rather than by the round trip,
-  // so its range is still checked directly.
-  const offsetHour = match[7] === undefined ? 0 : Number(match[7]);
-  const offsetMinute = match[8] === undefined ? 0 : Number(match[8]);
-  if (offsetHour > 23 || offsetMinute > 59) return false;
-
-  const expiresAt = Date.parse(value);
-  return Number.isFinite(expiresAt) && expiresAt > now;
 }
 
 function hasUsableGithubOrgs(
   value: string | null,
   expiresAt: string | null
 ): boolean {
-  if (value === null || !isFutureGithubOrgsExpiry(expiresAt)) return false;
+  if (value === null || futureGithubOrgsExpiryMs(expiresAt) === null)
+    return false;
   try {
     const parsed: unknown = JSON.parse(value);
     return (
@@ -131,29 +105,25 @@ export class UsersDatabase {
     userId: string,
     input: UserIdentityInput
   ): Promise<DatabaseResult<UserRecord>> {
-    const now = new Date().toISOString();
-    const hasFreshGithubOrgs =
-      Array.isArray(input.githubOrgs) &&
-      isFutureGithubOrgsExpiry(input.githubOrgsExpiresAt);
+    const now = Date.now();
+    const updatedAt = new Date(now).toISOString();
+    const expiresAt = Array.isArray(input.githubOrgs)
+      ? futureGithubOrgsExpiryMs(input.githubOrgsExpiresAt, now)
+      : null;
 
     const projection = {
       name: input.name,
       email: input.email,
       emailVerified: input.emailVerified ? 1 : 0,
       picture: input.picture,
-      updatedAt: now,
+      updatedAt,
       githubLogin: input.githubLogin,
-      githubOrgs: hasFreshGithubOrgs ? JSON.stringify(input.githubOrgs) : null,
+      githubOrgs: expiresAt === null ? null : JSON.stringify(input.githubOrgs),
       // Bound even a trusted service's membership snapshot to one hour.
       githubOrgsExpiresAt:
-        hasFreshGithubOrgs && typeof input.githubOrgsExpiresAt === "string"
-          ? new Date(
-              Math.min(
-                Date.parse(input.githubOrgsExpiresAt),
-                Date.parse(now) + 60 * 60 * 1000
-              )
-            ).toISOString()
-          : null,
+        expiresAt === null
+          ? null
+          : new Date(Math.min(expiresAt, now + 60 * 60 * 1000)).toISOString(),
       deletedAt: null
     };
 
@@ -161,7 +131,7 @@ export class UsersDatabase {
       // RETURNING: the upsert already produced the row, so no re-read.
       const [row] = await this.db
         .insert(users)
-        .values({ ...projection, id: userId, createdAt: now })
+        .values({ ...projection, id: userId, createdAt: updatedAt })
         // Insert and update must write the same projection - a field added to
         // one and not the other would apply to new accounts but silently skip
         // returning ones, or the reverse. created_at is the only difference,
@@ -434,7 +404,7 @@ export class UsersDatabase {
       let githubOrgsAvailable = false;
       if (
         row?.githubOrgs &&
-        isFutureGithubOrgsExpiry(row.githubOrgsExpiresAt)
+        futureGithubOrgsExpiryMs(row.githubOrgsExpiresAt) !== null
       ) {
         try {
           const parsed = JSON.parse(row.githubOrgs);

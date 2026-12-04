@@ -4,27 +4,19 @@
 
 Serves notices targeted at FOSSBilling installations by version range.
 
-## API Endpoints
+## Endpoint
 
 ### GET `/list`
 
-Retrieve all alerts in the system. Optional `limit` (integer 1–100) and `offset` enable pagination. An unusable limit keeps the full-list response; `offset` without a usable limit returns 422. An omitted or unusable offset with a usable limit defaults to zero.
+Returns all alerts by default. Supply `limit` (an integer from 1 to 100) to
+paginate. `offset` defaults to zero when omitted or unusable. An invalid
+`limit` alone keeps the full-list response. Sending `offset` without a usable
+`limit` returns `422 VALIDATION_ERROR`.
 
-Successful responses are edge-cached for 60 seconds by the effective page. Unknown query parameters and equivalent pagination spellings reuse the same entry. This endpoint is public: Authorization does not affect its response or bypass its cache. Validation failures and database errors are not cached.
+Successful public responses are edge-cached for 60 seconds by the effective
+page. Authorization headers and ignored query parameters reuse the same cache.
 
-When `limit` is usable the response adds a `pagination` object next to `alerts`:
-
-```json
-{
-  "result": {
-    "alerts": [],
-    "pagination": { "limit": 1, "offset": 0, "has_more": true }
-  },
-  "error": null
-}
-```
-
-**Response:**
+Paginated responses include `pagination` next to `alerts`, as in this example.
 
 ```json
 {
@@ -48,27 +40,15 @@ When `limit` is usable the response adds a `pagination` object next to `alerts`:
         ],
         "datetime": "2023-06-30T21:43:03+00:00"
       }
-    ]
+    ],
+    "pagination": { "limit": 1, "offset": 0, "has_more": false }
   },
   "error": null
 }
 ```
 
-**Error Response:**
-
-```json
-{
-  "result": null,
-  "error": {
-    "message": "Database connection failed",
-    "code": "DATABASE_ERROR"
-  }
-}
-```
-
-## Alert Types
-
-The `type` field accepts `success`, `info`, `warning` and `danger`.
+The `type` field accepts `success`, `info`, `warning` and `danger`. Errors
+return `result: null` and an `error` object with `code` and `message`.
 
 ## Database
 

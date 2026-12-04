@@ -6,7 +6,11 @@ import { prepareQueuedPackage } from "../../../../src/services/extensions/v2/pac
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import { durableObjects } from "../../../../src/lib/adapters/cloudflare/durable-objects";
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import {
+  createExecutionContext,
+  runDurableObjectAlarm,
+  runInDurableObject
+} from "cloudflare:test";
 import {
   TextReader,
   Uint8ArrayReader,
@@ -27,6 +31,7 @@ import {
 import { ExtensionContentSchema } from "../../../../src/services/extensions/v2/schemas/extensions";
 import { contentManifest } from "../../../../src/services/extensions/v2/packages/manifest";
 import { sha256 } from "@fossbilling/extension-packaging/checksum";
+import app from "../../../../src/app/index";
 import {
   setupExtensionsV2Tests,
   authHeaders,
@@ -1647,6 +1652,27 @@ describe("stored directory packages", () => {
         )
       ).status
     ).toBe(503);
+  });
+
+  it("aborts the B2 download when the client disconnects", async () => {
+    const artifact = await built();
+    const client = new AbortController();
+    const log = vi.spyOn(console, "error");
+    const original = b2.fetch.getMockImplementation()!;
+    b2.fetch.mockImplementationOnce(async (request) => {
+      client.abort();
+      request.signal.throwIfAborted();
+      return original(request);
+    });
+
+    await app.request(
+      `${root}/packages/${artifact.id}/download`,
+      { headers: await authHeaders("owner"), signal: client.signal },
+      env,
+      createExecutionContext()
+    );
+    expect(b2.fetch.mock.lastCall?.[0].signal.aborted).toBe(true);
+    expect(log).not.toHaveBeenCalledWith("[packages] Package operation failed");
   });
 
   it("concurrent identical uploads share one reservation, source and artifact", async () => {

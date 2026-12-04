@@ -31,32 +31,10 @@ API publishing fields `readme`, `source`, `download_url`, and `releases` remain 
 
 `author` is package attribution. `developer` identifies the authenticated owner and remains controlled by the API; an author field never grants ownership.
 
-Run the read-only [manifest preflight query](db/manifest-preflight.sql) before deployment. It reports extension IDs and zero-based release indexes needing manual correction.
-
-Migration `0029` fills a missing `requires.fossbilling` from the legacy minimum as a `>=` constraint, preserving existing PHP and module constraints. It also adds verified PHP constraints from the BTCPay 0.1.3–0.1.5 and OpenReceive 0.4.29 packages. Explicitly invalid values require correction using verified package metadata.
-
-Migration `0029_align_manifest.sql` stops with `manifest_data_requires_manual_correction` if the preflight reports issues, rolling back the entire migration. Correct those rows and retry. Once prepared, it converts `mod` to `module`, converts legacy license objects to strings (using `spdx_id`, otherwise `name`), copies the current release's requirements and the developer's attribution, and removes obsolete release minimum fields. Physical `website` storage remains for v1 compatibility. Reviewed and pending revision bodies retain their original audit content; old pending revisions must be resubmitted using the new contract before approval. Published reads expect canonical storage; historical audit reads remain separate.
-
-For example, after checking an affected package's actual requirements, an operator can add `requires` to one release without rewriting its remaining fields:
-
-```sql
-UPDATE extensions
-SET releases = json_set(releases, '$[0].requires',
-  json('{"fossbilling":">=0.8.9","php":">=8.3"}'))
-WHERE identifier = 'affected-extension';
-```
-
-Use the ID, index, and verified constraints from the preflight investigation; the values above are examples. Re-run the query until it returns no rows.
-
-For imported collections already over a retained-resource quota, the direct update above will be rejected because it grows stored content. Add the reviewed, ID-scoped correction statements at `-- MANUAL_MANIFEST_CORRECTIONS` in migration `0029` instead. This section runs inside D1's atomic migration transaction after the growth gate is temporarily relaxed, while byte-accounting triggers stay active. Preflight then validates the corrected library before backfill; an error rolls back every correction and schema change. The normal growth gate is restored before commit. With this path, the external preflight report will still list the uncorrected rows until execution; the migration reruns preflight after applying the reviewed corrections. Do not lower usage counters or leave production triggers disabled to force an update through.
-
-After applying the prepared migration, run the read-only `db/resource-inventory.sql` reconciliation query. It must return no discrepancies; investigate any returned subjects before reopening writes. The migration regression test covers correction of an over-quota collection, rollback when issues remain, restored quota enforcement, and reconciled byte totals.
-
-Apply the migration and API deployment in a controlled cutover: the old Worker expects object licenses, while the new Worker requires the added metadata column.
-
-This changes the v2 request/response contract: regenerate the Extensions site's client and update CI publishers together with the API rollout. The modules publisher must stop translating `module` to `mod` and send the manifest fields directly. Icons follow the package filename convention. The v1 adapter continues to return `mod`, `website`, object licenses, and minimum release versions; constraints are converted to their earliest matching SemVer version. A malformed, unsatisfiable, or Composer-only constraint with no representable v1 minimum produces an explicit error identifying the release for manual correction; it is never replaced with `0.0.0`.
-
-The frontend revalidation tags are `extensions` and `developers`, shared with the Extensions site. Deploy the API and site tag change together. New code calls `revalidateExtensions(c)`.
+The v1 adapter exposes legacy field names and derives a minimum SemVer version
+from each release's FOSSBilling requirement. A release with no representable
+minimum needs manual correction. The API and Extensions site share
+`extensions` and `developers` cache tags.
 
 ## Lifecycle
 
@@ -113,11 +91,21 @@ All v2 lists use opaque keyset cursors: `?limit=` (1–100, default 50) with `?c
 
 ## Authentication
 
-Requests carry a short-lived bearer assertion minted by the Extensions site, verified here with `ASSERTION_SIGNING_SECRET` (see root README).
+The Extensions site issues HS256 bearer assertions valid for at most 60 seconds.
+Account assertions use issuer `fossbilling-extensions`, audience
+`fossbilling-api/extensions-v2`, purpose `user-authentication` and protocol version
+`1`. The Worker verifies them with its
+[shared signing secret](../../../../README.md#environment-variables).
 
-Assertions use HS256 with issuer `fossbilling-extensions`, audience `fossbilling-api/extensions-v2`, purpose `user-authentication`, protocol version `1`. Valid for at most 60 seconds.
+`PUT /users/me/identity` accepts purpose `identity-sync` with `body_sha256` set to
+the lowercase hex SHA-256 of the exact UTF-8 request bytes. Missing or invalid
+credentials return `401`. An account assertion or a mismatched body hash on this
+route returns `403`. Payload schema errors return `422`.
 
-`PUT /users/me/identity` requires purpose `identity-sync` plus a `body_sha256` claim holding the lowercase hex SHA-256 of the exact UTF-8 JSON request bytes. The site must hash the same bytes it sends. Identity proofs return 403 on other routes; missing/invalid credentials return 401; schema failures return 422. Membership expiry is capped at one hour.
+GitHub organization evidence requires a future RFC 3339 expiry with `Z` or a
+numeric UTC offset, seconds `00` to `59` and up to nine fractional digits.
+The API discards invalid or expired evidence and stores accepted expiries in
+UTC at millisecond precision, capped at one hour.
 
 ### Rotating the shared secret
 
@@ -130,13 +118,17 @@ Assertions use HS256 with issuer `fossbilling-extensions`, audience `fossbilling
 
 ## Machine publishing
 
-Machine clients (CI publishers) authenticate with short-lived access tokens from the central auth service's `client_credentials` grant, bound to this API via RFC 8707 `resource=https://api.fossbilling.net`. Tokens are RFC 9068 JWTs (`typ: at+jwt`, EdDSA) carrying `client_id` and `scope`; verification is local via the issuer's JWKS (`M2M_*` variables, root README), so revocation takes effect at token expiry (10 minutes).
+Machine clients authenticate with the central auth service's `client_credentials`
+grant and `resource=https://api.fossbilling.net`. The API verifies each RFC 9068
+JWT (`typ: at+jwt`, EdDSA) locally against the issuer's JWKS. Issuer-side
+revocation takes effect when the token expires, within 10 minutes.
+[Worker configuration](../../../../README.md#environment-variables)
 
 Two scopes gate the machine surface: `extensions:push` covers `POST /extensions`, `PUT /extensions/{id}`, and package uploads through `POST /package-uploads` and `POST /packages`; `extensions:publish` additionally covers approving a pending revision on the mapped developer's own extension — the one carve-out from moderator-only approval. Machine tokens are answered 403 on account, moderator, and ownership routes; on public reads they are served the anonymous projection. Bindings are bound to the developer's ownership epoch at registration, so an ownership transfer goes stale and a moderator must re-register before the client writes again.
 
-A moderator binds a client to a developer profile with `PUT /m2m/clients/{client_id}` (`developer_id`, `can_publish`), lists bindings with `GET /m2m/clients`, and revokes with `DELETE /m2m/clients/{client_id}`. A revoked client's tokens still verify but fail authorization on the next write. Each binding also creates a synthetic internal user (`m2m:<client_id>`) that anchors revision foreign keys; it is not an account and cannot sign in.
+A moderator registers a client with `PUT /m2m/clients/{client_id}` (`developer_id`, `can_publish`) and lists bindings with `GET /m2m/clients`. Deleting the binding with `DELETE /m2m/clients/{client_id}` blocks the client's next write. Each binding has an internal `m2m:<client_id>` user for revision attribution.
 
-Submissions made by a client are recorded under that synthetic user, and its auto-approvals are stamped `[auto publisher=<client_id>]` in the revision's `review_note`. Write pacing keys machine traffic by `client_id`; per-developer content budgets apply unchanged.
+Machine auto-approvals carry `[auto publisher=<client_id>]` in `review_note`. Write limits apply per client and per developer.
 
 Provisioning spans both repos: create the client and its scopes/resource link in the auth service (see its operations README), then register the mapping here.
 
@@ -158,7 +150,7 @@ For organization developer IDs, GitHub membership auto-verifies only against a v
 
 Revision approve/reject, delist/relist, developer approve, and claim approve/reject email the affected author unless the moderator passes `?notify=false`. Bot decisions use the same path, marked with an `[auto policy=…]` `review_note` prefix.
 
-Recipients: developer `contact_email`, falling back to the owning account's email; claim decisions go to the claimant's account email. Sending is best-effort via `waitUntil` and never fails the write; the result carries `notified: boolean`. See `email/` for the provider abstraction (`mxroute`, `resend`, `disabled`) and the root README for `EXTENSIONS_EMAIL_*`.
+Recipients: developer `contact_email`, falling back to the owning account's email; claim decisions go to the claimant's account email. Sending is best-effort via `waitUntil` and never fails the write; the result carries `notified: boolean`. See `email/` for the provider abstraction (`mxroute`, `resend`, `disabled`) and the [Worker configuration](../../../../README.md#environment-variables) for `EXTENSIONS_EMAIL_*`.
 
 ## Limits and budgets
 
@@ -206,12 +198,27 @@ Uses D1 binding `DB_EXTENSIONS`, shared with v1 (read-only there). This service 
 
 Reconcile and re-run; the migration touches nothing before these checks.
 
+### Importing legacy manifest data
+
+Before applying [migration 0029](db/migrations/0029_align_manifest.sql) to an
+existing dataset, run the read-only [manifest preflight](db/manifest-preflight.sql).
+Correct reported extension IDs and release indexes using the original package
+metadata. For collections already over quota, place reviewed, ID-scoped SQL
+corrections at `MANUAL_MANIFEST_CORRECTIONS` in the migration. It applies
+corrections and validates them atomically, rolling back on
+`manifest_data_requires_manual_correction`.
+
+After migration, run [resource inventory reconciliation](db/resource-inventory.sql)
+before reopening writes. Deploy the matching API alongside the schema change,
+and update generated clients and publishers for the manifest v1 contract.
+Historical revisions keep their audit bodies. Legacy pending revisions need
+resubmission under the new contract before approval.
+
 ## Code layout
 
 See the [API service layout](../../../../AGENTS.md#service-layout).
 
-## Directory-built packages (local development)
+## Directory-built packages
 
-See [PACKAGING.md](./PACKAGING.md) for the authenticated upload/build API,
-immutable artifacts, moderation integration, local test-data setup and storage
-limits. Production package routes remain disabled until storage is configured.
+See [PACKAGING.md](./PACKAGING.md) for upload and build behavior, local testing,
+and production storage setup.
