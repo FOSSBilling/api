@@ -108,32 +108,20 @@ describe("Stats API v1", () => {
     }
   });
 
-  // A cached stats value must be served even when the shared releases read
-  // rejects - getReleases' KV failure must not turn a warm /data request
-  // into a 500.
-  it("serves cached statistics when the shared releases read fails", async () => {
+  it("serves cached statistics without loading releases on an edge cache miss", async () => {
     const ctx1 = createExecutionContext();
     await app.request("/stats/v1/data", { headers: PUBLIC_HEADERS }, env, ctx1);
     await waitOnExecutionContext(ctx1);
     const cached = await env.CACHE_KV.get("fossbilling-stats-data");
     expect(cached).toBeTruthy();
 
-    // Drop the edge entry warmed by the request above, otherwise the second
-    // request is served from it and never reaches getStats (the fallback
-    // below would go unexercised).
+    // Leave only the Stats KV entry warm.
     resetEdgeCache();
+    await env.CACHE_KV.delete("gh-fossbilling-releases");
+    vi.mocked(ghRequest).mockClear();
+    vi.mocked(graphql).mockClear();
 
-    const realGet = env.CACHE_KV.get.bind(env.CACHE_KV) as (
-      key: string
-    ) => Promise<string | null>;
     const getSpy = vi.spyOn(env.CACHE_KV, "get");
-    getSpy.mockImplementation(((key: string | string[]) => {
-      const first = Array.isArray(key) ? key[0] : key;
-      if (first === "gh-fossbilling-releases") {
-        return Promise.reject(new Error("releases read failed"));
-      }
-      return realGet(key as string);
-    }) as unknown as typeof env.CACHE_KV.get);
     try {
       const ctx2 = createExecutionContext();
       const response = await app.request(
@@ -144,14 +132,9 @@ describe("Stats API v1", () => {
       );
       await waitOnExecutionContext(ctx2);
 
-      // Prove the failing read was actually exercised by this request
-      // rather than the response coming from the warmed edge entry.
-      expect(
-        getSpy.mock.calls.some(
-          ([k]) => (Array.isArray(k) ? k[0] : k) === "gh-fossbilling-releases"
-        )
-      ).toBe(true);
-
+      expect(getSpy.mock.calls).toEqual([["fossbilling-stats-data"]]);
+      expect(ghRequest).not.toHaveBeenCalled();
+      expect(graphql).not.toHaveBeenCalled();
       expect(response.status).toBe(200);
       const data = (await response.json()) as ApiResponse<StatsData>;
       expect(data.error_code).toBe(0);
@@ -163,6 +146,36 @@ describe("Stats API v1", () => {
   });
 
   describe("GET /stats/v1/data", () => {
+    it("rebuilds a cached JSON value with an invalid stats shape", async () => {
+      await env.CACHE_KV.put(
+        "fossbilling-stats-data",
+        JSON.stringify({
+          releaseSizes: [
+            { version: "0.8.0", size_mb: "invalid", released_on: "" }
+          ],
+          phpVersions: [],
+          patchesPerRelease: [],
+          releasesPerYear: []
+        })
+      );
+
+      const ctx = createExecutionContext();
+      const response = await app.request(
+        "/stats/v1/data",
+        { headers: PUBLIC_HEADERS },
+        env,
+        ctx
+      );
+      await waitOnExecutionContext(ctx);
+
+      expect(response.status).toBe(200);
+      const { result } = (await response.json()) as ApiResponse<StatsData>;
+      expect(result.releaseSizes[0]?.size_mb).toEqual(expect.any(Number));
+      expect(
+        JSON.parse((await env.CACHE_KV.get("fossbilling-stats-data"))!)
+      ).toEqual(result);
+    });
+
     it("should return aggregated statistics", async () => {
       const ctx = createExecutionContext();
       const response = await app.fetch(

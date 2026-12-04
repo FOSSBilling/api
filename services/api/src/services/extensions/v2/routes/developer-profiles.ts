@@ -371,58 +371,46 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     const auth = getOptionalAuth(c);
     const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
     const db = new DeveloperProfilesDatabase(extDb);
+    let isModerator = false;
     if (auth) {
-      // All three reads key off the caller id alone - resolve them
-      // together and keep the original error precedence below.
       const users = new UsersDatabase(extDb);
-      const [own, active, access] = await Promise.all([
+      const [own, access] = await Promise.all([
         db.getOwn(auth.userId),
-        users.isActive(auth.userId),
         users.moderatorAccess(auth.userId)
       ]);
-      if (
-        !own.error &&
-        own.data &&
-        own.data.identifier.toLowerCase() === id.toLowerCase()
-      ) {
-        // The full owned view carries contact_email, verification signals,
-        // and transfer state, so it stays behind the active-account check
-        // the former GET /developers/me enforced. A deactivated owner falls
-        // through to the public view below rather than keeping full access.
-        if (active.error) {
-          return c.json(
-            errorBody(active.error, "Unable to check account"),
-            500
-          );
-        }
-        if (active.data) {
-          const res = c.json({ result: own.data }, 200);
-          res.headers.set("Vary", "Authorization");
-          return res;
-        }
-      } else if (own.error) {
+      if (own.error) {
         return c.json(errorBody(own.error, "Unable to load developer"), 500);
       }
+      const ownedProfile =
+        own.data?.identifier.toLowerCase() === id.toLowerCase()
+          ? own.data
+          : null;
       if (access.error) {
-        return c.json(errorBody(access.error, "Unable to check access"), 500);
+        return c.json(
+          errorBody(
+            access.error,
+            ownedProfile ? "Unable to check account" : "Unable to check access"
+          ),
+          500
+        );
       }
-      if (access.data?.moderator) {
-        const { data, error } = await db.getByIdentifier(id);
-        if (error || !data) {
-          const status = statusFromErrorCode(error?.code, false);
-          return c.json(errorBody(error, "Developer not found"), status);
-        }
-        const res = c.json({ result: data }, 200);
+      // The owned view includes private fields and pending transfer state.
+      if (ownedProfile && access.data?.active) {
+        const res = c.json({ result: ownedProfile }, 200);
         res.headers.set("Vary", "Authorization");
         return res;
       }
+      isModerator = access.data?.moderator ?? false;
     }
     const { data, error } = await db.getByIdentifier(id);
     if (error || !data) {
       const status = statusFromErrorCode(error?.code, false);
       return c.json(errorBody(error, "Developer not found"), status);
     }
-    const res = c.json({ result: toPublicDeveloper(data) }, 200);
+    const res = c.json(
+      { result: isModerator ? data : toPublicDeveloper(data) },
+      200
+    );
     if (auth) res.headers.set("Vary", "Authorization");
     else
       res.headers.set(

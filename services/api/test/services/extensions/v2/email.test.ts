@@ -11,10 +11,7 @@ import {
   loadResendConfig,
   ResendSender
 } from "../../../../src/services/extensions/v2/email/resend";
-import {
-  DisabledSender,
-  createEmailSender
-} from "../../../../src/services/extensions/v2/email/factory";
+import { createEmailSender } from "../../../../src/services/extensions/v2/email/factory";
 import { buildModerationEmail } from "../../../../src/services/extensions/v2/email/templates";
 import { notifyRequested } from "../../../../src/services/extensions/v2/email/notify";
 import type { EnvReader } from "../../../../src/services/extensions/v2/email/types";
@@ -218,18 +215,13 @@ describe("ResendSender", () => {
 });
 
 describe("factory", () => {
-  it("returns a disabled sender by default", async () => {
-    const sender = createEmailSender(reader({}));
-    expect(sender).toBeInstanceOf(DisabledSender);
-    await expect(
-      sender.send({ to: "a", subject: "s", html: "h", text: "t" })
-    ).resolves.toEqual({
-      ok: false,
-      error: "email notifications are disabled"
+  it("explains when email is disabled", () => {
+    expect(createEmailSender(reader({}))).toEqual({
+      reason: "email notifications are disabled"
     });
   });
 
-  it("selects the configured provider and explains an incomplete one", async () => {
+  it("selects the configured provider and explains an incomplete one", () => {
     expect(createEmailSender(reader(MXROUTE_VARS))).toBeInstanceOf(
       MxrouteSender
     );
@@ -237,23 +229,15 @@ describe("factory", () => {
     const incompleteResend = createEmailSender(
       reader({ EXTENSIONS_EMAIL_PROVIDER: "resend" })
     );
-    expect(incompleteResend).toBeInstanceOf(DisabledSender);
-    await expect(
-      incompleteResend.send({ to: "a", subject: "s", html: "h", text: "t" })
-    ).resolves.toEqual({
-      ok: false,
-      error: "resend api key is not configured"
+    expect(incompleteResend).toEqual({
+      reason: "resend api key is not configured"
     });
 
     const incomplete = createEmailSender(
       reader({ EXTENSIONS_EMAIL_PROVIDER: "mxroute" })
     );
-    expect(incomplete).toBeInstanceOf(DisabledSender);
-    await expect(
-      incomplete.send({ to: "a", subject: "s", html: "h", text: "t" })
-    ).resolves.toEqual({
-      ok: false,
-      error: "mxroute credentials are not configured"
+    expect(incomplete).toEqual({
+      reason: "mxroute credentials are not configured"
     });
   });
 });
@@ -301,6 +285,7 @@ describe("default fetch binding", () => {
 
       // notify.ts calls createEmailSender(env) with no injected fetch.
       const viaFactory = createEmailSender(reader(MXROUTE_VARS));
+      if ("reason" in viaFactory) throw new Error(viaFactory.reason);
       await expect(viaFactory.send(message)).resolves.toEqual({ ok: true });
 
       // Two MXroute sends and one Resend send; order is not a contract,

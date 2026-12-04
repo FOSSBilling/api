@@ -15,7 +15,7 @@ import {
   buildUnavailableResponse,
   hasNoReleases
 } from "../../versions/v1/responses";
-import { StatsData, ReleasesPerYearData } from "./interfaces";
+import { StatsDataSchema, type StatsData } from "./interfaces";
 import { STATS_DASHBOARD_HTML } from "./dashboard";
 import { getPlatform } from "../../../lib/middleware";
 import { ICache } from "../../../lib/interfaces";
@@ -107,7 +107,7 @@ function aggregateStats(releases: Releases): StatsData {
       releasesByYear[year] = (releasesByYear[year] || 0) + 1;
     }
   });
-  const releasesPerYear: ReleasesPerYearData[] = Object.entries(releasesByYear)
+  const releasesPerYear = Object.entries(releasesByYear)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([year, release_count]) => ({
       year,
@@ -132,49 +132,14 @@ async function getStats(
   source: "cache" | "fresh" | "stale";
   error?: GitHubError;
 }> {
-  // Kick off the stats read before getReleases so the two KV reads
-  // (stats value + the shared releases blob getReleases consumes) overlap
-  // on the cold path instead of serializing. A failed stats read degrades
-  // to a cache miss - getReleases' own read is untouched by it. getReleases
-  // itself is deferred below so that a valid stats hit is served even when
-  // the releases read rejects (getReleases only rejects on its own KV read,
-  // never on GitHub failures - those come back as error results).
-  const cachedStatsPromise = cache.get(STATS_CACHE_KEY).catch(() => undefined);
-
-  let releases: Awaited<ReturnType<typeof getReleases>> | null = null;
-  let releasesFailure: unknown = null;
-  try {
-    // getReleases shares its cache with the versions service (same
-    // RELEASE_CACHE_KEY), so a fresh fetch here must still resolve R2
-    // download_url/digest - otherwise a stats-triggered refresh would
-    // overwrite that cache with GitHub-only URLs for up to a day.
-    releases = await getReleases(
-      cache,
-      getGithubClient,
-      downloadBucket,
-      false,
-      waitUntil
-    );
-  } catch (error) {
-    // Held until we know whether a stats cache hit can serve instead.
-    releasesFailure = error;
-  }
-  const cachedStats = await cachedStatsPromise;
-
+  const cachedStats = await cache.get(STATS_CACHE_KEY).catch(() => null);
   if (cachedStats) {
     try {
-      const parsedCache = JSON.parse(cachedStats);
-      if (parsedCache && typeof parsedCache === "object") {
-        logInfo("stats", "Serving stats from cache", {
-          cacheKey: STATS_CACHE_KEY
-        });
-        // Served even when the releases read above failed: a cached value
-        // in hand beats rethrowing a KV failure.
-        return {
-          stats: parsedCache as StatsData,
-          source: "cache"
-        };
-      }
+      const stats = StatsDataSchema.parse(JSON.parse(cachedStats));
+      logInfo("stats", "Serving stats from cache", {
+        cacheKey: STATS_CACHE_KEY
+      });
+      return { stats, source: "cache" };
     } catch (parseError) {
       logError("stats", "Cache corruption detected, fetching fresh data", {
         cacheKey: STATS_CACHE_KEY,
@@ -184,11 +149,14 @@ async function getStats(
     }
   }
 
-  // No usable stats cache - now the releases failure (if any) is the answer.
-  if (releasesFailure !== null) {
-    throw releasesFailure;
-  }
-  const result = releases!;
+  // A refresh writes the Versions service's shared cache, including R2 mirrors.
+  const result = await getReleases(
+    cache,
+    getGithubClient,
+    downloadBucket,
+    false,
+    waitUntil
+  );
 
   if (hasNoReleases(result.releases) && result.error) {
     return {
@@ -219,7 +187,7 @@ async function getStats(
 
   return {
     stats,
-    source: result.source as "fresh" | "stale"
+    source: result.source
   };
 }
 

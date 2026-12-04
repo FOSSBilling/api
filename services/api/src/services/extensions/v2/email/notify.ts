@@ -1,6 +1,6 @@
 import type { ExtensionsDb } from "../../../../lib/db";
 import { logError } from "@fossbilling/logging";
-import { createEmailSender, DisabledSender } from "./factory";
+import { createEmailSender } from "./factory";
 import {
   resolveClaimantEmail,
   resolveDeveloperProfileEmail,
@@ -33,6 +33,15 @@ export async function sendModerationNotification(
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<boolean> {
   try {
+    const sender = createEmailSender(env);
+    if ("reason" in sender) {
+      logError("email", "Moderation notification skipped: email not sent", {
+        kind: input.kind,
+        reason: sender.reason
+      });
+      return false;
+    }
+
     let to: string | null;
     let extensionName: string | undefined;
     let developerName: string | undefined;
@@ -108,17 +117,6 @@ export async function sendModerationNotification(
       reason: input.reason
     });
 
-    const sender = createEmailSender(env);
-    // An unconfigured or incomplete provider cannot dispatch anything:
-    // report notified:false up front rather than handing a doomed send to
-    // waitUntil, so the flag keeps meaning "a real send was dispatched".
-    if (sender instanceof DisabledSender) {
-      logError("email", "Moderation notification skipped: email not sent", {
-        kind: input.kind,
-        reason: sender.reason
-      });
-      return false;
-    }
     const send = (async () => {
       try {
         const result = await sender.send(message);

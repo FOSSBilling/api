@@ -119,7 +119,122 @@ describe("Versions API v1 - Error Handling", () => {
     });
   });
 
+  it("reports a failed cache write when an update joins a public release lookup", async () => {
+    const fetchStarted = Promise.withResolvers<void>();
+    const finishFetch = Promise.withResolvers<void>();
+    (vi.mocked(ghRequest) as MockGitHubRequest).mockImplementation(async () => {
+      fetchStarted.resolve();
+      await finishFetch.promise;
+      return { data: mockGitHubReleases };
+    });
+    const get = vi.spyOn(env.CACHE_KV, "get");
+    const put = vi
+      .spyOn(env.CACHE_KV, "put")
+      .mockRejectedValueOnce(new Error("KV write failed"));
+    const publicContext = createExecutionContext();
+    const updateContext = createExecutionContext();
+    try {
+      const read = app.request(
+        "/versions/v1",
+        { headers: PUBLIC_HEADERS },
+        env,
+        publicContext
+      );
+      await fetchStarted.promise;
+      const update = app.request(
+        "/versions/v1/update",
+        { headers: { Authorization: "Bearer test-update-token-12345" } },
+        env,
+        updateContext
+      );
+      await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      finishFetch.resolve();
+
+      const [published, refreshed] = await Promise.all([read, update]);
+      await waitOnExecutionContext(publicContext);
+      await waitOnExecutionContext(updateContext);
+
+      expect(ghRequest).toHaveBeenCalledTimes(1);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(published.status).toBe(200);
+      expect(refreshed.status).toBe(500);
+      expect(refreshed.headers.get("Cache-Control")).toBe("no-store");
+      expect(await refreshed.json()).toEqual({
+        result: null,
+        error_code: 500,
+        message: "Failed to write releases cache",
+        stale: false
+      });
+    } finally {
+      finishFetch.resolve();
+      get.mockRestore();
+      put.mockRestore();
+    }
+  });
+
   describe("GitHub API Failures", () => {
+    it("reports a failed refresh when it can only serve stale releases", async () => {
+      const ctx = createExecutionContext();
+      const warm = await app.request(
+        "/versions/v1/count",
+        { headers: PUBLIC_HEADERS },
+        env,
+        ctx
+      );
+      await waitOnExecutionContext(ctx);
+      expect(warm.status).toBe(200);
+      const original = await env.CACHE_KV.get("gh-fossbilling-releases");
+      expect(original).toBeTruthy();
+
+      (vi.mocked(ghRequest) as MockGitHubRequest).mockRejectedValueOnce({
+        status: 401,
+        message: "Bad credentials"
+      });
+      const updateContext = createExecutionContext();
+      const response = await app.request(
+        "/versions/v1/update",
+        { headers: { Authorization: "Bearer test-update-token-12345" } },
+        env,
+        updateContext
+      );
+      await waitOnExecutionContext(updateContext);
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({
+        result: null,
+        error_code: 500,
+        message: "Failed to fetch releases: Bad credentials",
+        details: { http_status: 401 },
+        stale: true
+      });
+      expect(await env.CACHE_KV.get("gh-fossbilling-releases")).toBe(original);
+    });
+
+    it("reports a failed refresh when GitHub returns no usable releases", async () => {
+      (vi.mocked(ghRequest) as MockGitHubRequest).mockImplementation(
+        async () => ({
+          data: []
+        })
+      );
+      const ctx = createExecutionContext();
+      const response = await app.request(
+        "/versions/v1/update",
+        { headers: { Authorization: "Bearer test-update-token-12345" } },
+        env,
+        ctx
+      );
+      await waitOnExecutionContext(ctx);
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        result: null,
+        error_code: 500,
+        message: "No usable releases to cache",
+        stale: false
+      });
+      expect(await env.CACHE_KV.get("gh-fossbilling-releases")).toBeNull();
+    });
+
     // The details block is the /update failure contract; the generic
     // message shape is covered by the test above.
     it("should expose error details in /update endpoint on failure", async () => {
