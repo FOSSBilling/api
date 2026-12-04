@@ -135,7 +135,7 @@ export default defineConfig(({ isPreview, mode }) => {
   return {
     worker: {
       name: "api",
-      compatibilityDate: "2026-10-01",
+      compatibilityDate: "2026-11-24",
       entrypoint: "src/app/index.ts",
       workersDev: false,
       previewUrls: true,
