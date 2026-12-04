@@ -52,10 +52,10 @@ It returns `500` when a refresh cannot write usable fresh data. A successful
 write with incomplete upstream data can include a warning.
 
 Public reads can return `stale: true` when refresh fails and previous release
-data is available. An invalid changelog version returns `400`, and an
-unavailable version returns `404`. If GitHub fails and no cached data can be
-served, the response is `503`. Errors include `result: null`, `error_code` and
-`message`. GitHub errors can also include `details.http_status` and
+data is available. If GitHub fails and no cached data can be served, public
+reads return `503`. Otherwise, an invalid changelog version returns `400` and
+a missing release returns `404`. Errors include `result: null`, `error_code`
+and `message`. GitHub errors can also include `details.http_status` and
 `details.error_code`.
 
 For uncached reads and refreshes, see the [GitHub App setup](../../../../README.md#github-app-authentication).

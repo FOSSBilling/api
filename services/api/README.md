@@ -63,9 +63,11 @@ Secrets**. Use [Previews Base](#deployment-setup) for Preview credentials and
 Install **FOSSBilling Integrations** on `FOSSBilling/FOSSBilling` with read-only
 **Contents**, **Actions** and **Pull requests** access. Set
 `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_INSTALLATION_ID` and
-`GITHUB_APP_PRIVATE_KEY` for Versions, Previews and Stats. Use GitHub's
-downloaded PEM and a separate key for local development, Previews Base and
-production. All three use the same App client and installation IDs.
+`GITHUB_APP_PRIVATE_KEY` for Versions, Previews, Stats and Extensions v2.
+Extensions v2 uses the App for GitHub ownership lookups and package imports.
+Use GitHub's downloaded PEM and a separate key for local development,
+Previews Base and production. All three use the same App client and
+installation IDs.
 
 ## Development
 
@@ -95,9 +97,10 @@ the repository root.
 
 [CI/CD](../../.github/workflows/ci.yml) validates PRs and builds artifacts.
 Pushes to `main` deploy production and refresh the named `staging` Preview.
-Other branches get their own Previews. CI applies the SQL packaged with each
-artifact before deployment and serializes migrations for the shared staging
-databases. PR runs validate and build without deployment credentials.
+Branch pushes other than `main` and the reserved `staging` branch deploy their
+own Previews. CI applies the SQL packaged with each artifact before deployment
+and serializes migrations for the shared staging databases. PR runs validate
+and build without deployment credentials.
 [Cloudflare Events](../../.github/workflows/cloudflare-events.yml) syncs branch
 Preview results to matching PRs and cleans up deleted branches.
 

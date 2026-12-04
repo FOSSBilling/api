@@ -1657,6 +1657,7 @@ describe("stored directory packages", () => {
   it("aborts the B2 download when the client disconnects", async () => {
     const artifact = await built();
     const client = new AbortController();
+    const log = vi.spyOn(console, "error");
     const original = b2.fetch.getMockImplementation()!;
     b2.fetch.mockImplementationOnce(async (request) => {
       client.abort();
@@ -1671,6 +1672,7 @@ describe("stored directory packages", () => {
       createExecutionContext()
     );
     expect(b2.fetch.mock.lastCall?.[0].signal.aborted).toBe(true);
+    expect(log).not.toHaveBeenCalledWith("[packages] Package operation failed");
   });
 
   it("concurrent identical uploads share one reservation, source and artifact", async () => {

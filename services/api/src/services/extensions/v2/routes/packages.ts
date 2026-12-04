@@ -45,7 +45,10 @@ function failure(c: Context, error: unknown) {
       { error: { code: error.code, message: error.message } },
       error.status
     );
-  console.error("[packages] Package operation failed");
+  const { signal } = c.req.raw;
+  if (!signal.aborted || error !== signal.reason) {
+    console.error("[packages] Package operation failed");
+  }
   return c.json(
     {
       error: {

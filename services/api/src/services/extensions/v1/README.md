@@ -36,7 +36,9 @@ The minimum-version URL now displays the full requirement. Types match case-inse
 
 [cloudflare-rules.json](cloudflare-rules.json) records the Cloudflare API payloads.
 The URL rewrite ruleset is `f603898b72c84b4cb728ed935e23f043`, with rule refs
-starting `extensions_v1_badge_`.
+starting `extensions_v1_badge_`. When upgrading from a Worker that still serves
+v1 badges, install the zone rewrites before deploying the Worker that removes
+the v1 badge handler.
 
 The response-header ruleset is `d2f24f1a139d4087b11de7bed3f6549c`. Rule `extensions_v1_deprecation` adds `Deprecation` and a v2 docs link to all original v1 URLs. Rule `extensions_v1_sunset` adds the February `Sunset` only to original badge URLs, including rewritten requests. Other v1 endpoints have no fixed Sunset date. Removal at EOL is manual.
 

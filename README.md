@@ -36,7 +36,7 @@ npm run build:api
 
 ## Deployments
 
-GitHub Actions validates PRs targeting `main`. Pushes to `main` deploy production and refresh staging. Other branch pushes in this repository deploy Previews.
+GitHub Actions validates PRs targeting `main`. Pushes to `main` deploy production and refresh the named `staging` Preview. Branch pushes other than `main` and the reserved `staging` branch deploy their own Previews.
 [CI workflow](.github/workflows/ci.yml) · [Deployment guide](services/api/README.md#deployment)
 
 `npm run cf-deploy` applies remote D1 migrations and deploys production.
