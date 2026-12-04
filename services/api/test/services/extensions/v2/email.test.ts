@@ -11,10 +11,7 @@ import {
   loadResendConfig,
   ResendSender
 } from "../../../../src/services/extensions/v2/email/resend";
-import {
-  DisabledSender,
-  createEmailSender
-} from "../../../../src/services/extensions/v2/email/factory";
+import { createEmailSender } from "../../../../src/services/extensions/v2/email/factory";
 import { buildModerationEmail } from "../../../../src/services/extensions/v2/email/templates";
 import { notifyRequested } from "../../../../src/services/extensions/v2/email/notify";
 import type { EnvReader } from "../../../../src/services/extensions/v2/email/types";
@@ -218,42 +215,25 @@ describe("ResendSender", () => {
 });
 
 describe("factory", () => {
-  it("returns a disabled sender by default", async () => {
-    const sender = createEmailSender(reader({}));
-    expect(sender).toBeInstanceOf(DisabledSender);
-    await expect(
-      sender.send({ to: "a", subject: "s", html: "h", text: "t" })
-    ).resolves.toEqual({
-      ok: false,
-      error: "email notifications are disabled"
+  it("explains when email is disabled", () => {
+    expect(createEmailSender(reader({}))).toEqual({
+      reason: "email notifications are disabled"
     });
   });
 
-  it("selects the configured provider and explains an incomplete one", async () => {
-    expect(createEmailSender(reader(MXROUTE_VARS))).toBeInstanceOf(
-      MxrouteSender
-    );
-
+  it("explains when the configured provider is missing credentials", () => {
     const incompleteResend = createEmailSender(
       reader({ EXTENSIONS_EMAIL_PROVIDER: "resend" })
     );
-    expect(incompleteResend).toBeInstanceOf(DisabledSender);
-    await expect(
-      incompleteResend.send({ to: "a", subject: "s", html: "h", text: "t" })
-    ).resolves.toEqual({
-      ok: false,
-      error: "resend api key is not configured"
+    expect(incompleteResend).toEqual({
+      reason: "resend api key is not configured"
     });
 
     const incomplete = createEmailSender(
       reader({ EXTENSIONS_EMAIL_PROVIDER: "mxroute" })
     );
-    expect(incomplete).toBeInstanceOf(DisabledSender);
-    await expect(
-      incomplete.send({ to: "a", subject: "s", html: "h", text: "t" })
-    ).resolves.toEqual({
-      ok: false,
-      error: "mxroute credentials are not configured"
+    expect(incomplete).toEqual({
+      reason: "mxroute credentials are not configured"
     });
   });
 });
@@ -286,10 +266,9 @@ describe("default fetch binding", () => {
         html: "<p>hi</p>",
         text: "hi"
       };
-      const mxrouteConfig = loadMxrouteConfig(reader(MXROUTE_VARS), IDENTITY)!;
-      await expect(
-        new MxrouteSender(mxrouteConfig).send(message)
-      ).resolves.toEqual({ ok: true });
+      const viaFactory = createEmailSender(reader(MXROUTE_VARS));
+      if ("reason" in viaFactory) throw new Error(viaFactory.reason);
+      await expect(viaFactory.send(message)).resolves.toEqual({ ok: true });
 
       const resendConfig = loadResendConfig(
         reader({ EXTENSIONS_EMAIL_PASSWORD: "re_key" }),
@@ -299,19 +278,10 @@ describe("default fetch binding", () => {
         new ResendSender(resendConfig).send(message)
       ).resolves.toEqual({ ok: true });
 
-      // notify.ts calls createEmailSender(env) with no injected fetch.
-      const viaFactory = createEmailSender(reader(MXROUTE_VARS));
-      await expect(viaFactory.send(message)).resolves.toEqual({ ok: true });
-
-      // Two MXroute sends and one Resend send; order is not a contract,
-      // the per-provider distribution is.
-      expect([...urls].sort()).toEqual(
-        [
-          "https://smtpapi.mxroute.com/",
-          "https://api.resend.com/emails",
-          "https://smtpapi.mxroute.com/"
-        ].sort()
-      );
+      expect(urls).toEqual([
+        "https://smtpapi.mxroute.com/",
+        "https://api.resend.com/emails"
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -1,6 +1,7 @@
 import { UUID_V7 } from "./db-fixtures";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { env } from "cloudflare:workers";
+import { wrapD1WithHook } from "./db-interceptor";
 import {
   setupExtensionsV2Tests,
   db,
@@ -405,14 +406,15 @@ describe("moderation notification emails", () => {
     expect(calls).toHaveLength(0);
   });
 
-  // Mail configured off (or credentials incomplete) cannot dispatch
-  // anything: the send is skipped up front and notified reports false,
-  // rather than deferring a doomed send and claiming true.
-  it("reports notified:false when the email provider is not configured", async () => {
+  it("skips recipient lookup and reports notified:false when email is disabled", async () => {
     await insertUser(db, { id: "mod-1", is_moderator: 1 });
     await seedLiveExtension();
     // No setEmailEnv(): no provider credentials in this test run.
     const calls = stubSmtpApi();
+    const recipientReads: string[] = [];
+    env.DB_EXTENSIONS = wrapD1WithHook(db, (sql) => {
+      if (sql.includes('"contact_email"')) recipientReads.push(sql);
+    });
 
     const res = await post(
       "/extensions/v2/extensions/live-ext/delist",
@@ -424,6 +426,7 @@ describe("moderation notification emails", () => {
       result: { status: "delisted", notified: false }
     });
     expect(calls).toHaveLength(0);
+    expect(recipientReads).toHaveLength(0);
   });
 
   // Raw fixture insert bypasses DeveloperInputSchema's email check the way a

@@ -110,6 +110,7 @@ GET /versions/v1/count
 ### GET `/update`
 
 Refreshes the cached release data. Requires bearer auth.
+The endpoint reports success after writing fresh release data to the cache. A failed refresh, including a refresh that only finds stale or empty results, returns HTTP `500` with `error_code: 500`. If the refresh falls back to the previous release data, the error includes `stale: true`. A failed KV write uses the message `Failed to write releases cache`. Public read endpoints can still serve cached release data.
 
 **Request:**
 
@@ -146,7 +147,7 @@ When GitHub is unavailable and no cached data exists:
 
 ## Notes
 
-- `stale: true` indicates that a failed refresh fell back to cached release data.
+- On public reads, `stale: true` indicates that a failed refresh fell back to cached release data.
 - `details` includes the GitHub HTTP status and error code when available.
 - GitHub App credentials are required for uncached GitHub reads; see [API configuration](../../../../README.md#github-app-authentication).
 - `DOWNLOAD_BUCKET` (R2 binding, shared with `previews/v1`) backs `download_url`/`digest` below.

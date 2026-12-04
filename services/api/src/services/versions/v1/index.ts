@@ -308,26 +308,30 @@ versionsV1.get(
       githubClientProvider(platform),
       c.env.DOWNLOAD_BUCKET,
       true
-      // No waitUntil: /update's contract is "refresh the cache", so the
-      // KV write is awaited inline and its failure surfaces in the
-      // response instead of reporting success for a write still in
-      // flight.
     );
-    const releaseCount = Object.keys(result.releases).length;
-
-    if (result.error && releaseCount === 0) {
+    // A concurrent public read may have started the write in the background.
+    const cacheWritten = await result.cacheWrite;
+    if (!cacheWritten) {
+      const writeFailed = cacheWritten === false;
+      const error = writeFailed ? undefined : result.error;
+      const message = writeFailed
+        ? "Failed to write releases cache"
+        : "No usable releases to cache";
       return c.json(
         {
           result: null,
           error_code: 500,
-          message: `Failed to fetch releases: ${result.error.message}`,
-          details: githubErrorDetails(result.error),
+          message: error
+            ? `Failed to fetch releases: ${error.message}`
+            : message,
+          details: error && githubErrorDetails(error),
           stale: result.source === "stale"
         },
         500
       );
     }
 
+    const releaseCount = Object.keys(result.releases).length;
     if (result.error) {
       return c.json({
         result: `Releases cache updated with ${releaseCount} releases (some errors occurred).`,
@@ -335,7 +339,7 @@ versionsV1.get(
         message: result.error.message,
         warning: result.error.message,
         details: githubErrorDetails(result.error),
-        stale: result.source === "stale"
+        stale: false
       });
     }
 
@@ -479,6 +483,7 @@ interface GetReleasesResult {
   releases: Releases;
   source: ReleaseSource;
   error?: GitHubError;
+  cacheWrite?: Promise<boolean>;
 }
 
 export function resetUpdateTokenCache() {
@@ -690,12 +695,11 @@ export async function getReleases(
         releaseEntries.sort((a, b) => semverCompare(b[0], a[0]))
       );
 
+      let cacheWrite: Promise<boolean> | undefined;
       if (Object.keys(releases).length > 0) {
-        // The write is deliberately outside the GitHub try/catch: a KV
-        // failure must not be classified as a GitHub outage (or discard
-        // the fresh data just fetched in favour of the stale cache) - it
-        // gets its own log line and the fresh result still returns.
-        const writeCache = cache
+        // Share the write outcome with update callers even when the public
+        // read that started the refresh schedules it in the background.
+        cacheWrite = cache
           .put(RELEASE_CACHE_KEY, JSON.stringify(releases), {
             expirationTtl: RELEASE_CACHE_TTL
           })
@@ -704,6 +708,7 @@ export async function getReleases(
               cacheKey: RELEASE_CACHE_KEY,
               releaseCount: Object.keys(releases).length
             });
+            return true;
           })
           .catch((putError) => {
             logError("versions", "Failed to write releases cache", {
@@ -711,9 +716,10 @@ export async function getReleases(
               error:
                 putError instanceof Error ? putError.message : String(putError)
             });
+            return false;
           });
-        if (waitUntil) waitUntil(writeCache);
-        else await writeCache;
+        if (waitUntil) waitUntil(cacheWrite);
+        else await cacheWrite;
       }
 
       // Only non-validation errors are worth reporting upstream: a malformed
@@ -723,7 +729,8 @@ export async function getReleases(
       return {
         releases,
         source: "fresh",
-        error: errors.find((e) => !(e instanceof ValidationError))
+        error: errors.find((e) => !(e instanceof ValidationError)),
+        cacheWrite
       };
     } catch (error) {
       const githubError = classifyGitHubError(error, RELEASES_URL);

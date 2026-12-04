@@ -990,33 +990,40 @@ export class ExtensionsDatabase {
     };
   }
 
-  // A moderator's decision to pull an already-published extension from the
-  // extension directory for cause - its upstream source disappearing, for example.
-  // Content and history are kept (unlike withdraw(), which deletes a
-  // never-published row outright), so an owner can still see why and a
-  // moderator can re-list it later without the developer resubmitting from
-  // scratch. `AND delisted_at IS NULL` makes this a single atomic
-  // check-and-set, the same way ExtensionRevisionsDatabase.reject() guards
-  // on `status = 'pending'`.
-  async delist(
+  // Keep the published content and history so moderators can relist it later.
+  delist(id: string, moderatorId: string, reason: string) {
+    return this.updateDelisting(id, moderatorId, reason);
+  }
+
+  relist(id: string, moderatorId: string) {
+    return this.updateDelisting(id, moderatorId, null);
+  }
+
+  private async updateDelisting(
     id: string,
     moderatorId: string,
-    reason: string
+    reason: string | null
   ): Promise<DatabaseResult<{ id: string; identifier: string }>> {
-    let result;
+    const delisting = reason !== null;
+    const operation = delisting ? "delist" : "relist";
+    const now = sql`CURRENT_TIMESTAMP`;
+    let rows;
     try {
-      result = await this.db
+      // Keep the current state and moderator checks in the same write.
+      rows = await this.db
         .update(extensions)
         .set({
-          delistedAt: sql`CURRENT_TIMESTAMP`,
+          delistedAt: delisting ? now : null,
           delistReason: reason,
-          updatedAt: sql`CURRENT_TIMESTAMP`
+          updatedAt: now
         })
         .where(
           and(
             sql`LOWER(${extensions.identifier}) = LOWER(${id})`,
             isNotNull(extensions.publishedAt),
-            isNull(extensions.delistedAt),
+            delisting
+              ? isNull(extensions.delistedAt)
+              : isNotNull(extensions.delistedAt),
             sql`EXISTS (
               SELECT 1 FROM ${users}
               WHERE ${users.id} = ${moderatorId} AND ${users.deletedAt} IS NULL
@@ -1026,118 +1033,19 @@ export class ExtensionsDatabase {
         )
         .returning({ id: extensions.id, identifier: extensions.identifier });
     } catch (error) {
-      return databaseError("delist", error);
-    }
-
-    if (!result[0]) {
-      return this.delistBlockedError(id, moderatorId);
-    }
-
-    return { data: result[0], error: null };
-  }
-
-  // Separates the three ways delist()'s guard can affect no rows, so the
-  // route can answer 404/409 rather than one opaque failure.
-  private async delistBlockedError(
-    id: string,
-    moderatorId: string
-  ): Promise<DatabaseResult<never>> {
-    const actorError = await moderatorActorError(this.db, moderatorId);
-    if (actorError) return { data: null, error: actorError };
-
-    let existing:
-      { publishedAt: string | null; delistedAt: string | null } | undefined;
-    try {
-      [existing] = await this.db
-        .select({
-          publishedAt: extensions.publishedAt,
-          delistedAt: extensions.delistedAt
-        })
-        .from(extensions)
-        .where(sql`LOWER(${extensions.identifier}) = LOWER(${id})`);
-    } catch (error) {
-      return databaseError("delist", error);
-    }
-    if (!existing) return notFound(id);
-    if (!existing.publishedAt) {
-      return {
-        data: null,
-        error: {
-          message: "Only a published extension can be delisted",
-          code: "CONFLICT"
-        }
-      };
-    }
-    if (existing.delistedAt) {
-      return {
-        data: null,
-        error: {
-          message: "This extension is already delisted",
-          code: "CONFLICT"
-        }
-      };
-    }
-    return {
-      data: null,
-      error: { message: "Extension could not be delisted", code: "CONFLICT" }
-    };
-  }
-
-  // Inverse of delist(): restores a delisted-but-published extension to the
-  // extension directory. Content and history are untouched; only the delist markers
-  // are cleared. `AND delisted_at IS NOT NULL` makes this a single atomic
-  // check-and-set mirroring delist(). The actor guard re-checks moderator
-  // status inside the statement (not just activity): requireModerator()
-  // can only reject before the write, and a role revoked in between must
-  // still fail the write itself. RETURNING hands back the stored canonical
-  // id, which can differ in case from the path param.
-  async relist(
-    id: string,
-    moderatorId: string
-  ): Promise<DatabaseResult<{ id: string; identifier: string }>> {
-    let rows;
-    try {
-      rows = await this.db
-        .update(extensions)
-        .set({
-          delistedAt: null,
-          delistReason: null,
-          updatedAt: sql`CURRENT_TIMESTAMP`
-        })
-        .where(
-          and(
-            sql`LOWER(${extensions.identifier}) = LOWER(${id})`,
-            isNotNull(extensions.publishedAt),
-            isNotNull(extensions.delistedAt),
-            sql`EXISTS (
-              SELECT 1 FROM ${users}
-              WHERE ${users.id} = ${moderatorId}
-                AND ${users.deletedAt} IS NULL
-                AND ${users.isModerator} = 1
-            )`
-          )
-        )
-        .returning({ id: extensions.id, identifier: extensions.identifier });
-    } catch (error) {
-      return databaseError("relist", error);
+      return databaseError(operation, error);
     }
 
     const [row] = rows;
-    if (!row) {
-      return this.relistBlockedError(id, moderatorId);
-    }
-
+    if (!row) return this.delistingBlockedError(id, moderatorId, operation);
     return { data: row, error: null };
   }
 
-  private async relistBlockedError(
+  private async delistingBlockedError(
     id: string,
-    moderatorId: string
+    moderatorId: string,
+    operation: "delist" | "relist"
   ): Promise<DatabaseResult<never>> {
-    // One row answers both halves of the actor check, matching the
-    // in-statement guard above: a moderator deactivated or demoted after
-    // requireModerator() ran fails the write, and must be told so (403)
-    // rather than misreported as a state conflict.
     const actorError = await moderatorActorError(this.db, moderatorId);
     if (actorError) return { data: null, error: actorError };
 
@@ -1152,31 +1060,21 @@ export class ExtensionsDatabase {
         .from(extensions)
         .where(sql`LOWER(${extensions.identifier}) = LOWER(${id})`);
     } catch (error) {
-      return databaseError("relist", error);
+      return databaseError(operation, error);
     }
     if (!existing) return notFound(id);
+
+    const delisting = operation === "delist";
+    const state = delisting ? "delisted" : "relisted";
+    let message = `Extension could not be ${state}`;
     if (!existing.publishedAt) {
-      return {
-        data: null,
-        error: {
-          message: "Only a published extension can be relisted",
-          code: "CONFLICT"
-        }
-      };
+      message = `Only a published extension can be ${state}`;
+    } else if (delisting && existing.delistedAt) {
+      message = "This extension is already delisted";
+    } else if (!delisting && !existing.delistedAt) {
+      message = "This extension is not delisted";
     }
-    if (!existing.delistedAt) {
-      return {
-        data: null,
-        error: {
-          message: "This extension is not delisted",
-          code: "CONFLICT"
-        }
-      };
-    }
-    return {
-      data: null,
-      error: { message: "Extension could not be relisted", code: "CONFLICT" }
-    };
+    return { data: null, error: { message, code: "CONFLICT" } };
   }
 
   // Moderator correction of live extension content (api#251): a truncated

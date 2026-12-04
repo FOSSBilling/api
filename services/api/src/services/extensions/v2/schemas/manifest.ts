@@ -1,19 +1,17 @@
-import { z } from "@hono/zod-openapi";
+import "@hono/zod-openapi";
 import {
   ManifestSchema as PackageManifestSchema,
-  ManifestRequirementsSchema as PackageRequirementsSchema
+  ManifestRequirementsSchema as PackageRequirementsSchema,
+  type Manifest
 } from "@fossbilling/extension-packaging/manifest";
 
-export const ManifestRequirementsSchema = z
-  .strictObject(PackageRequirementsSchema.shape)
-  .openapi("ManifestRequirements");
-export const ManifestSchema = z
-  .strictObject({
-    ...PackageManifestSchema.shape,
-    requires: ManifestRequirementsSchema
-  })
-  .openapi("Manifest");
-export type Manifest = z.infer<typeof ManifestSchema>;
+// The package creates its schemas before Hono adds OpenAPI methods to Zod.
+export const ManifestRequirementsSchema =
+  PackageRequirementsSchema.clone().openapi("ManifestRequirements");
+export const ManifestSchema = PackageManifestSchema.safeExtend({
+  requires: ManifestRequirementsSchema
+}).openapi("Manifest");
+export type { Manifest };
 
 export function manifestMetadata(
   content: Pick<Manifest, "manifest_version" | "author" | "requires">

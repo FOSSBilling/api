@@ -8,6 +8,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
 import { cors } from "hono/cors";
 import { trimTrailingSlash } from "hono/trailing-slash";
+import { openApiOptions, scalarOptions } from "../../../lib/openapi";
 import { registerBadgeRoutes } from "./routes/badges";
 import { registerPublicExtensionsRoutes } from "./routes/public-extensions";
 import { registerOwnerExtensionsRoutes } from "./routes/owner-extensions";
@@ -18,22 +19,9 @@ import { registerM2mRoutes } from "./routes/m2m";
 import { registerAccountRoutes } from "./routes/account";
 import { registerRevisionRoutes } from "./routes/revisions";
 
-const extensionsV2 = new OpenAPIHono<{ Bindings: CloudflareBindings }>({
-  defaultHook: (result, c) => {
-    if (!result.success) {
-      return c.json(
-        {
-          error: {
-            message: "Invalid request",
-            code: "VALIDATION_ERROR",
-            details: result.error.issues
-          }
-        },
-        422
-      );
-    }
-  }
-});
+const extensionsV2 = new OpenAPIHono<{ Bindings: CloudflareBindings }>(
+  openApiOptions
+);
 
 // exposeHeaders: browsers hide non-safelisted response headers from
 // cross-origin JS by default; Retry-After (set on 429s, see
@@ -114,34 +102,7 @@ extensionsV2.route(
         servers: [{ url: "/extensions/v2" }]
       })),
     pageTitle: "FOSSBilling Extensions API (v2)",
-    agent: { disabled: true },
-    documentDownloadType: "none",
-    hideClientButton: true,
-    hideModels: true,
-    hiddenClients: {
-      c: true,
-      clojure: true,
-      csharp: true,
-      dart: true,
-      fsharp: true,
-      go: true,
-      java: true,
-      js: ["axios", "jquery", "ofetch"],
-      julia: true,
-      kotlin: true,
-      node: ["axios", "ofetch", "undici"],
-      objc: true,
-      ocaml: true,
-      php: ["guzzle", "laravel"],
-      powershell: true,
-      python: true,
-      r: true,
-      ruby: true,
-      rust: true,
-      shell: ["httpie"],
-      swift: true
-    },
-    telemetry: false
+    ...scalarOptions
   })
 );
 

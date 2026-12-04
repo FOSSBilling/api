@@ -112,13 +112,7 @@ export function b2ObjectStore(
           "Package upload expired; reserve a new upload",
           409
         );
-      const sha256Base64 = btoa(
-        String.fromCharCode(
-          ...Uint8Array.from(checksum.match(/../g)!, (byte) =>
-            Number.parseInt(byte, 16)
-          )
-        )
-      );
+      const sha256Base64 = Uint8Array.fromHex(checksum).toBase64();
       const headers = {
         "Content-Type": "application/zip",
         "Cache-Control": "private, no-store",

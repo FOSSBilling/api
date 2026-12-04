@@ -7,7 +7,7 @@ import { singleFlight } from "../../../lib/cache";
 // so a short TTL keeps CACHE_KV useful without serving meaningfully stale
 // data - matches download-worker's existing choice for the same trade-off.
 // Callers addressing something immutable (a fixed commit/artifact) pass a
-// longer ttlSeconds explicitly - see routes/commit.ts and routes/respond.ts.
+// longer ttlSeconds explicitly - see resolve.ts.
 export const DEFAULT_CACHE_TTL_SECONDS = 60;
 
 // Cloudflare KV's own floor - a shorter expirationTtl is a 400 at the API
@@ -49,7 +49,7 @@ export async function readCachedValue<T>(
 }
 
 // ttlSeconds may be a function of the resolved data instead of a fixed
-// number - see routes/commit.ts, which caps the cache lifetime at the
+// number - see resolve.ts, which caps the cache lifetime at the
 // artifact's own remaining GitHub retention so a lookup resolved just
 // before expiry doesn't outlive it and keep serving a 200 after GitHub
 // itself has started 404ing. If the computed TTL is under KV's 60s floor,

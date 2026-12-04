@@ -10,18 +10,6 @@ export interface S3Credentials {
 const EMPTY_SHA256 =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-function toHex(bytes: ArrayBuffer): string {
-  return [...new Uint8Array(bytes)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-async function sha256Hex(data: string): Promise<string> {
-  return toHex(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data))
-  );
-}
-
 async function hmac(
   key: Uint8Array<ArrayBuffer> | ArrayBuffer | string,
   data: string
@@ -152,19 +140,23 @@ async function sign(
     signedHeaders.join(";"),
     payloadHash
   ].join("\n");
+  const canonicalRequestHash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(canonicalRequest)
+  );
   const dateStamp = amzDate.slice(0, 8);
   const scope = signingScope(amzDate, credentials);
   const stringToSign = [
     "AWS4-HMAC-SHA256",
     amzDate,
     scope,
-    await sha256Hex(canonicalRequest)
+    new Uint8Array(canonicalRequestHash).toHex()
   ].join("\n");
 
   let signingKey = await hmac(`AWS4${credentials.secretAccessKey}`, dateStamp);
   for (const value of [credentials.region, "s3", "aws4_request"])
     signingKey = await hmac(signingKey, value);
-  return toHex(await hmac(signingKey, stringToSign));
+  return new Uint8Array(await hmac(signingKey, stringToSign)).toHex();
 }
 
 export async function presignS3Put(

@@ -30,7 +30,9 @@ const SAMPLE_ARTIFACTS = {
       id: 555,
       size_in_bytes: 12345,
       created_at: "2026-08-13T10:00:00Z",
-      expires_at: "2026-08-27T10:00:00Z",
+      expires_at: new Date(
+        Date.now() + 365 * 24 * 60 * 60 * 1000
+      ).toISOString(),
       expired: false,
       digest: "sha256:deadbeef",
       workflow_run: { id: 999, head_sha: SHA }
@@ -66,9 +68,7 @@ describe("Previews API v1 - GET /previews/v1/pr/:number", () => {
       }
     );
     await env.CACHE_KV.delete(`preview:pr:${PR_NUMBER}`);
-    // The PR route now shares the commit-keyed cache entry for its head
-    // SHA (see resolvePrPreview), so a negative/positive entry left by an
-    // earlier test's mocks must not leak into this one.
+    // The PR route shares the commit-keyed cache entry for its head SHA.
     await env.CACHE_KV.delete(`preview:commit:${SHA.toLowerCase()}`);
     vi.clearAllMocks();
   });
@@ -213,15 +213,30 @@ describe("Previews API v1 - GET /previews/v1/pr/:number", () => {
     putSpy.mockRestore();
   });
 
+  it("serves a PR artifact without caching it when its remaining lifetime is below the KV minimum", async () => {
+    mockGithub({
+      "GET /repos/{owner}/{repo}/pulls/{pull_number}": {
+        data: { head: { sha: SHA } }
+      },
+      "GET /repos/{owner}/{repo}/actions/artifacts": {
+        data: {
+          total_count: 1,
+          artifacts: [
+            {
+              ...SAMPLE_ARTIFACTS.artifacts[0],
+              expires_at: new Date(Date.now() + 30_000).toISOString()
+            }
+          ]
+        }
+      }
+    });
+
+    expect((await get(`/previews/v1/pr/${PR_NUMBER}`)).status).toBe(200);
+    expect(await env.CACHE_KV.get(`preview:pr:${PR_NUMBER}`)).toBeNull();
+    expect(await env.CACHE_KV.get(`preview:commit:${SHA}`)).toBeNull();
+  });
+
   it("shares the commit-keyed entry the PR resolve warms with /commit/{sha}", async () => {
-    // Same reason commit.test.ts uses a far-future expiry: an artifact
-    // whose retention has lapsed must not be cached under the commit key
-    // (ttlForArtifact goes negative), which would defeat what this test
-    // verifies.
-    const liveArtifact = {
-      ...SAMPLE_ARTIFACTS.artifacts[0],
-      expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
-    };
     let artifactsListCalls = 0;
     (vi.mocked(ghRequest) as MockGitHubRequest).mockImplementation(
       async (route: string) => {
@@ -230,7 +245,7 @@ describe("Previews API v1 - GET /previews/v1/pr/:number", () => {
         }
         if (route === "GET /repos/{owner}/{repo}/actions/artifacts") {
           artifactsListCalls++;
-          return { data: { total_count: 1, artifacts: [liveArtifact] } };
+          return { data: SAMPLE_ARTIFACTS };
         }
         throw new Error(`Unexpected route: ${route}`);
       }
