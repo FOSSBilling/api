@@ -72,12 +72,7 @@ describe("API deployment artifact", () => {
     });
     expect(preview).not.toHaveProperty("EXTENSIONS_FRONTEND");
     expect(production).not.toHaveProperty("EXTENSIONS_FRONTEND_URL");
-    expect(preview).toMatchObject({
-      EXTENSIONS_FRONTEND_URL: {
-        type: "text",
-        value: "https://staging.extensions.fossbilling.foo"
-      }
-    });
+    expect(preview).not.toHaveProperty("EXTENSIONS_FRONTEND_URL");
     expect(preview.EXTENSION_PACKAGES_MODE.value).toBe("disabled");
     expect(production).not.toHaveProperty("LOCAL_PACKAGES");
     expect(preview).not.toHaveProperty("LOCAL_ASSETS");

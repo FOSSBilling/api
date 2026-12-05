@@ -44,8 +44,9 @@ Secrets**. Use [Previews Base](#deployment-setup) for Preview credentials and
   `ASSERTION_SIGNING_SECRET_PREVIOUS`, follow the [rotation steps](src/services/extensions/v2/README.md#rotating-the-shared-secret).
 - `EXTENSIONS_REVALIDATE_SECRET` is optional and must match the Extensions
   site's value to purge cached pages after writes. Production calls the private
-  `EXTENSIONS_FRONTEND` binding. Previews and local development use
-  `EXTENSIONS_FRONTEND_URL` over HTTP.
+  `EXTENSIONS_FRONTEND` binding. Local development can use
+  `EXTENSIONS_FRONTEND_URL` over HTTP. Previews invalidate the API's v1 list
+  cache and skip the frontend purge because the directory Preview is uncached.
 - `M2M_ISSUER`, `M2M_JWKS_URL` and `M2M_AUDIENCE` identify the issuer for
   [machine publishing](src/services/extensions/v2/README.md#machine-publishing).
   Production values are in `cloudflare.config.ts`.
@@ -116,12 +117,10 @@ Preview results to matching PRs and cleans up deleted branches.
    `Workers Content Read-Only` at the Workers product scope because the CLI
    reads account-level Custom Domain metadata. The token can deploy both
    production and Previews. [Cloudflare Workers permissions](https://developers.cloudflare.com/workers/authorization/workers/)
-3. Configure Preview secrets under **Previews Base**, including the preview
-   GitHub App key and separate assertion and revalidation secrets that match
-   the staging Extensions site. Previews send cache invalidation over HTTPS to
-   `https://staging.extensions.fossbilling.foo/api/revalidate`. Update existing
-   Previews separately when rotating secrets. Configure the `M2M_*` values for
-   any test issuer.
+3. Configure Preview secrets under **Previews Base**, including the Preview
+   GitHub App key and the assertion secret that matches the staging Extensions
+   site. Update existing Previews separately when rotating secrets. Configure
+   the `M2M_*` values for any test issuer.
 4. Require the validation and build checks in GitHub and disable the Workers
    Builds Git integration to avoid duplicate deployments.
 

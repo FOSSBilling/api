@@ -69,7 +69,7 @@ Each service documents its own contract and operational detail in its own `READM
 - Bindings, cron, and vars are defined in `cloudflare.config.ts` (D1, KV, R2, Durable Objects, rate limiters, service bindings); keep names aligned with `CloudflareBindings`.
 - Use Cloudflare Workers secrets for production tokens instead of committing them.
 - `ASSERTION_SIGNING_SECRET`: HMAC key the extensions v2 API uses to verify short-lived bearer assertions minted by the extensions site (`src/lib/auth/bearer-assertion.ts`). Not sent over the wire — only signs/verifies server-side in each Worker. Add `ASSERTION_SIGNING_SECRET="..."` to `.dev.vars` for local dev; set via the production Worker’s Variables and Secrets settings, matching the value configured in the extensions site's Worker.
-- `EXTENSIONS_REVALIDATE_SECRET`: bearer token the extensions v2 API sends to the directory's `POST /api/revalidate` to purge cached pages after content mutations. Production uses the `EXTENSIONS_FRONTEND` service binding; Previews use HTTP to `EXTENSIONS_FRONTEND_URL`, configured in `cloudflare.config.ts`. The secret must match the target directory deployment.
+- `EXTENSIONS_REVALIDATE_SECRET`: bearer token the extensions v2 API sends to the directory's `POST /api/revalidate` to purge cached pages after content mutations. Production uses the `EXTENSIONS_FRONTEND` service binding. Local development can use HTTP to `EXTENSIONS_FRONTEND_URL`. The secret must match the target directory deployment. In Previews the helper still invalidates the v1 list cache and skips the frontend request because the directory Preview serves uncached pages.
 
 ## Cache Revalidation
 
