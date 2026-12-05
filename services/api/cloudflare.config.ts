@@ -60,7 +60,7 @@ const environmentBindings = {
     EXTENSION_PACKAGES_MODE: bindings.text("disabled"),
     EXTENSIONS_EMAIL_PROVIDER: bindings.text("disabled"),
     EXTENSIONS_FRONTEND_URL: bindings.text(
-      "https://staging-extensions.fossbilling.workers.dev"
+      "https://staging.extensions.fossbilling.foo"
     )
   },
   production: {

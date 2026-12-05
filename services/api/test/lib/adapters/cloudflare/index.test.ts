@@ -28,14 +28,13 @@ it("uses the service binding for production and HTTP for the named staging Previ
   expect(httpFetch).not.toHaveBeenCalled();
 
   const staging = createCloudflareBindings({
-    EXTENSIONS_FRONTEND_URL:
-      "https://staging-extensions.fossbilling.workers.dev"
+    EXTENSIONS_FRONTEND_URL: "https://staging.extensions.fossbilling.foo"
   } as unknown as CloudflareBindings);
   await staging.services!.EXTENSIONS_FRONTEND(request());
   expect(httpFetch).toHaveBeenCalledOnce();
   const forwarded = httpFetch.mock.calls[0][0] as Request;
   expect(forwarded.url).toBe(
-    "https://staging-extensions.fossbilling.workers.dev/api/revalidate"
+    "https://staging.extensions.fossbilling.foo/api/revalidate"
   );
   expect(forwarded.method).toBe("POST");
   expect(forwarded.headers.get("authorization")).toBe("Bearer staging-secret");

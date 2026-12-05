@@ -118,8 +118,10 @@ Preview results to matching PRs and cleans up deleted branches.
    production and Previews. [Cloudflare Workers permissions](https://developers.cloudflare.com/workers/authorization/workers/)
 3. Configure Preview secrets under **Previews Base**, including the preview
    GitHub App key and separate assertion and revalidation secrets that match
-   the staging Extensions site. Update existing Previews separately when
-   rotating secrets. Configure the `M2M_*` values for any test issuer.
+   the staging Extensions site. Previews send cache invalidation over HTTPS to
+   `https://staging.extensions.fossbilling.foo/api/revalidate`. Update existing
+   Previews separately when rotating secrets. Configure the `M2M_*` values for
+   any test issuer.
 4. Require the validation and build checks in GitHub and disable the Workers
    Builds Git integration to avoid duplicate deployments.
 

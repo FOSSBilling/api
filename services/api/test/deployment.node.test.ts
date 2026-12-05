@@ -75,7 +75,7 @@ describe("API deployment artifact", () => {
     expect(preview).toMatchObject({
       EXTENSIONS_FRONTEND_URL: {
         type: "text",
-        value: "https://staging-extensions.fossbilling.workers.dev"
+        value: "https://staging.extensions.fossbilling.foo"
       }
     });
     expect(preview.EXTENSION_PACKAGES_MODE.value).toBe("disabled");
