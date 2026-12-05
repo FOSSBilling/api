@@ -23,6 +23,9 @@ export function revalidateExtensions(c: Context): void {
   const platform = getPlatform(c);
   invalidateListCache(platform.getCache("CACHE_KV"), platform.waitUntil);
 
+  // The Extensions Preview serves fresh pages without a frontend cache.
+  if (platform.getEnv("ENVIRONMENT") === "preview") return;
+
   const secret = platform.getEnv("EXTENSIONS_REVALIDATE_SECRET");
   if (!secret) {
     // Unconfigured (e.g. local dev without the secret): skipping is safe —

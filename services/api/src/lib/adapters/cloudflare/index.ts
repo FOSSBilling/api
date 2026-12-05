@@ -30,7 +30,7 @@ export function createCloudflareBindings(
           }
         : frontendUrl
           ? {
-              // Named Previews cannot be targeted by a service binding.
+              // Local development can call the Extensions dev server over HTTP.
               EXTENSIONS_FRONTEND: (request) => {
                 const url = new URL(request.url);
                 return globalThis.fetch(
