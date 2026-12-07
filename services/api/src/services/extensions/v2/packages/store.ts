@@ -57,7 +57,9 @@ export function configuredPackageStore(
   const packages = b2ObjectStore(getEnv, "packages", signal);
   const assets = b2ObjectStore(getEnv, "assets");
   const storeFor = (key: string) =>
-    key.startsWith("extensions/") ? assets : packages;
+    key.startsWith("extensions/") || key.startsWith("developers/")
+      ? assets
+      : packages;
   return {
     authorizeUpload: packages.authorizeUpload,
     head: packages.head,

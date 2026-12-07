@@ -35,6 +35,14 @@ import {
 } from "../schemas/developers";
 import { DeveloperProfilesDatabase } from "../db/developer-profiles";
 import { revalidateExtensions } from "../revalidate";
+import { CloudflarePackageImages } from "../../../../lib/adapters/cloudflare/package-images";
+import { packageStore } from "../packages/store";
+import {
+  isDeveloperAssetUrl,
+  normalizeTrustedAvatarUrl
+} from "../avatars/trust";
+import { freezeAvatar } from "../avatars/freeze";
+import { setDeveloperAvatarUrl } from "../avatars/backfill";
 import { UsersDatabase } from "../db/users";
 import { ExtensionsV2App } from "./app";
 
@@ -187,8 +195,24 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
 
   app.openapi(upsertOwnDeveloperRoute, async (c) => {
     const auth = getAuth(c);
-    const body = c.req.valid("json");
+    const rawBody = c.req.valid("json");
     const platform = getPlatform(c);
+    // Trusted provider avatars normalize before the write so the stored URL
+    // is canonical (s=128). Untrusted externals go through as-is so
+    // upsertOwn sees the user's intent (and its approval logic applies),
+    // then freeze below swaps the same image to CDN without touching
+    // approval state.
+    const trustedNormalized = rawBody.avatar_url
+      ? normalizeTrustedAvatarUrl(rawBody.avatar_url)
+      : undefined;
+    const body =
+      trustedNormalized && trustedNormalized !== rawBody.avatar_url
+        ? { ...rawBody, avatar_url: trustedNormalized }
+        : rawBody;
+    const avatarNeedsFreeze =
+      !!rawBody.avatar_url &&
+      !trustedNormalized &&
+      !isDeveloperAssetUrl(rawBody.avatar_url.trim());
     const db = new DeveloperProfilesDatabase(
       getExtensionsDb(c.env.DB_EXTENSIONS)
     );
@@ -227,6 +251,49 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // Profile edits apply immediately (no moderation staging) and change
     // publicly visible fields (developer name/URL), so purge here too.
     if (changed) revalidateExtensions(c);
+    // Best-effort freeze: the profile save already succeeded, so a freeze
+    // failure must never fail the request — the external URL stays until a
+    // retry or the backfill picks it up.
+    if (avatarNeedsFreeze && data) {
+      try {
+        const store = packageStore(c);
+        const publicBase = platform.getEnv("EXTENSION_ASSETS_PUBLIC_URL");
+        const imagesBinding = (c.env as { PACKAGE_IMAGES?: ImagesBinding })
+          .PACKAGE_IMAGES;
+        if (store && publicBase && imagesBinding && rawBody.avatar_url) {
+          const outcome = await freezeAvatar({
+            source: rawBody.avatar_url,
+            developerId: data.id,
+            store,
+            images: new CloudflarePackageImages(imagesBinding),
+            publicBase
+          });
+          if (outcome.status === "frozen") {
+            if (
+              await setDeveloperAvatarUrl(
+                getExtensionsDb(c.env.DB_EXTENSIONS),
+                data.id,
+                outcome.url
+              )
+            ) {
+              data.avatar_url = outcome.url;
+            }
+          } else if (outcome.status === "cleared") {
+            if (
+              await setDeveloperAvatarUrl(
+                getExtensionsDb(c.env.DB_EXTENSIONS),
+                data.id,
+                null
+              )
+            ) {
+              data.avatar_url = undefined;
+            }
+          }
+        }
+      } catch {
+        // Intentionally swallowed: see above.
+      }
+    }
     return c.json({ result: data }, 200);
   });
 
