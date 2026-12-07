@@ -1,8 +1,9 @@
 import type { ExtensionsDb } from "../../../../lib/db";
 
-// Rows whose avatar_url still points at an external (or empty) value.
-// Trusted GitHub URLs and already-frozen CDN URLs are filtered in code via
-// the trust table — SQL only excludes the CDN prefix and empties.
+// Rows with a non-empty avatar_url. Trust classification happens in code via
+// the exact trust check (normalizeTrustedAvatarUrl / isDeveloperAssetUrl) —
+// SQL only excludes empties so malformed CDN-prefixed values can't be
+// skipped forever.
 export interface AvatarBackfillRow {
   id: string;
   identifier: string;
@@ -13,12 +14,11 @@ export async function listAvatarsForBackfill(
   db: ExtensionsDb,
   limit: number,
   cursor?: string | null
-): Promise<AvatarBackfillRow[]> {
-  const rows = (await db.$client
+): Promise<{ rows: AvatarBackfillRow[]; hasMore: boolean }> {
+  const probed = (await db.$client
     .prepare(
       `SELECT id, identifier, avatar_url AS avatarUrl FROM developers
        WHERE avatar_url IS NOT NULL AND avatar_url != ''
-         AND avatar_url NOT LIKE 'https://extensions-assets.fossbilling.net/developers/%'
          AND (? IS NULL OR id > ?)
        ORDER BY id ASC LIMIT ?`
     )
@@ -26,23 +26,31 @@ export async function listAvatarsForBackfill(
     .all()) as unknown as {
     results: AvatarBackfillRow[];
   };
-  return (rows.results ?? []).slice(0, limit);
+  const results = probed.results ?? [];
+  return { rows: results.slice(0, limit), hasMore: results.length > limit };
 }
 
 // Direct UPDATE that preserves approval state: freezing swaps the same image
 // from external to CDN, so it must not invalidate manual approval the way a
-// user-chosen avatar change does in upsertOwn.
+// user-chosen avatar change does in upsertOwn. Compare-and-set on the
+// expected current value keeps a stale freeze (one that finishes after a
+// newer avatar save) a no-op, and the actor predicate keeps a second write
+// from landing after the caller's account was deactivated.
 export async function setDeveloperAvatarUrl(
   db: ExtensionsDb,
   developerId: string,
-  avatarUrl: string | null
+  avatarUrl: string | null,
+  expectedCurrent: string | null,
+  actorUserId: string
 ): Promise<boolean> {
   const result = await db.$client
     .prepare(
       `UPDATE developers SET avatar_url = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`
+       WHERE id = ? AND avatar_url IS ? AND EXISTS (
+         SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL
+       )`
     )
-    .bind(avatarUrl, developerId)
+    .bind(avatarUrl, developerId, expectedCurrent, actorUserId)
     .run();
   return Boolean(result.meta?.changes);
 }

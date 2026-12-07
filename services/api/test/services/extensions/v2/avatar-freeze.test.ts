@@ -42,6 +42,19 @@ describe("avatar trust table", () => {
     expect(isTrustedAvatarUrl(raw)).toBe(false);
   });
 
+  it("bounds the GitHub v token so stored URLs stay within limits", () => {
+    expect(normalizeTrustedAvatarUrl(`${GITHUB}?v=4`)).toBe(
+      `${GITHUB}?s=128&v=4`
+    );
+    // Overlong or hostile v values are dropped, keeping the identity URL.
+    expect(normalizeTrustedAvatarUrl(`${GITHUB}?v=${"a".repeat(64)}`)).toBe(
+      `${GITHUB}?s=128`
+    );
+    expect(normalizeTrustedAvatarUrl(`${GITHUB}?v=../../x`)).toBe(
+      `${GITHUB}?s=128`
+    );
+  });
+
   it("recognizes frozen CDN avatars", () => {
     expect(isDeveloperAssetUrl(CDN)).toBe(true);
     expect(isDeveloperAssetUrl(CDN.replace(".png", ".avif"))).toBe(true);
@@ -52,6 +65,8 @@ describe("avatar trust table", () => {
 
 describe("classifyAvatarUrl", () => {
   it("passes empty, trusted, and CDN through without I/O", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
     expect(classifyAvatarUrl(null)).toEqual({ status: "empty" });
     expect(classifyAvatarUrl("  ")).toEqual({ status: "empty" });
     expect(classifyAvatarUrl(`${GITHUB}?v=4`)).toEqual({
@@ -59,6 +74,7 @@ describe("classifyAvatarUrl", () => {
       url: `${GITHUB}?s=128&v=4`
     });
     expect(classifyAvatarUrl(CDN)).toEqual({ status: "cdn", url: CDN });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -139,8 +155,75 @@ describe("freezeAvatar", () => {
     );
   });
 
-  it("clears unreachable sources and fails transient processing", async () => {
+  it("fails retryable fetch problems and clears permanent ones", async () => {
+    const store = { put: vi.fn() } as never;
+    const images = { prepare: vi.fn() } as never;
+    const input = (source: string) => ({
+      source,
+      developerId,
+      store,
+      images,
+      publicBase: "https://extensions-assets.fossbilling.net"
+    });
+    // Network down and 5xx/429 are transient — never blank a working avatar.
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
+    expect(
+      await freezeAvatar(input("https://talkieon.com/icon-512.png"))
+    ).toEqual({
+      status: "failed",
+      reason: "avatar-fetch-unavailable"
+    });
+    for (const status of [429, 500, 502]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(null, { status }))
+      );
+      expect(
+        await freezeAvatar(input("https://talkieon.com/icon-512.png"))
+      ).toEqual({
+        status: "failed",
+        reason: "avatar-fetch-unavailable"
+      });
+    }
+    // 404/410 and non-images describe the URL itself — clear to the glyph.
+    for (const status of [404, 410, 403]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(null, { status }))
+      );
+      expect(
+        await freezeAvatar(input("https://talkieon.com/icon-512.png"))
+      ).toEqual({
+        status: "cleared"
+      });
+    }
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("not an image", {
+          headers: { "content-type": "text/html" }
+        })
+      )
+    );
+    expect(
+      await freezeAvatar(input("https://talkieon.com/icon-512.png"))
+    ).toEqual({
+      status: "cleared"
+    });
+  });
+
+  it("clears redirect downgrades and follows valid redirects", async () => {
+    const png = pngBytes();
+    // http downgrade on redirect: permanent, clear.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(null, {
+          status: 302,
+          headers: { location: "http://talkieon.com/icon-512.png" }
+        })
+      )
+    );
     expect(
       await freezeAvatar({
         source: "https://talkieon.com/icon-512.png",
@@ -150,7 +233,41 @@ describe("freezeAvatar", () => {
         publicBase: "https://extensions-assets.fossbilling.net"
       })
     ).toEqual({ status: "cleared" });
+    // Valid https redirect is followed and frozen.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://cdn.talkieon.com/icon-512.png" }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(png, { headers: { "content-type": "image/png" } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const put = vi.fn().mockResolvedValue(undefined);
+    const outcome = await freezeAvatar({
+      source: "https://talkieon.com/icon-512.png",
+      developerId,
+      store: {
+        put,
+        get: vi.fn(),
+        delete: vi.fn(),
+        authorizeUpload: vi.fn(),
+        head: vi.fn()
+      } as never,
+      images: {
+        prepare: vi.fn().mockResolvedValue([{ format: "png", bytes: png }])
+      } as never,
+      publicBase: "https://extensions-assets.fossbilling.net"
+    });
+    expect(outcome.status).toBe("frozen");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenCalledOnce();
+  });
 
+  it("fails transient processing", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -175,5 +292,36 @@ describe("freezeAvatar", () => {
       publicBase: "https://extensions-assets.fossbilling.net"
     });
     expect(outcome.status).toBe("failed");
+  });
+
+  it("dry runs prepare sources without creating objects", async () => {
+    const png = pngBytes();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(png, { headers: { "content-type": "image/png" } })
+        )
+    );
+    const put = vi.fn().mockResolvedValue(undefined);
+    const outcome = await freezeAvatar({
+      source: "https://talkieon.com/icon-512.png",
+      developerId,
+      store: {
+        put,
+        get: vi.fn(),
+        delete: vi.fn(),
+        authorizeUpload: vi.fn(),
+        head: vi.fn()
+      } as never,
+      images: {
+        prepare: vi.fn().mockResolvedValue([{ format: "png", bytes: png }])
+      } as never,
+      publicBase: "https://extensions-assets.fossbilling.net",
+      dryRun: true
+    });
+    expect(outcome.status).toBe("frozen");
+    expect(put).not.toHaveBeenCalled();
   });
 });

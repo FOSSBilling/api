@@ -62,7 +62,9 @@ export function b2ObjectStore(
   const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
   const pattern =
     kind === "assets"
-      ? new RegExp(`^extensions/${uuid}/icons/${uuid}\\.(?:svg|png|avif)$`)
+      ? new RegExp(
+          `^(?:extensions/${uuid}/icons/${uuid}|developers/${uuid}/avatars/[A-Za-z0-9_-]{1,128})\\.(?:svg|png|avif)$`
+        )
       : new RegExp(`^${uuid}$`);
   function target(key: string) {
     // Keys come from D1 reservations, never from caller-supplied paths.

@@ -1,4 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { getAuth } from "../../../../lib/auth/index";
 import { requireModerator } from "../middleware";
 import { getExtensionsDb } from "../../../../lib/db";
 import { getPlatform } from "../../../../lib/middleware";
@@ -77,9 +78,21 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
 
   app.openapi(backfillRoute, async (c) => {
     const { dry_run, limit, cursor } = c.req.valid("json");
-    const db = getExtensionsDb(c.env.DB_EXTENSIONS);
+    const auth = getAuth(c);
+    const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
     const platform = getPlatform(c);
-    const store = packageStore(c);
+    let store;
+    try {
+      store = packageStore(c);
+    } catch {
+      return c.json(
+        errorBody(
+          { message: "Asset storage is not configured" },
+          "Asset storage is not configured"
+        ),
+        503
+      );
+    }
     const publicBase = platform.getEnv("EXTENSION_ASSETS_PUBLIC_URL");
     if (!store || !publicBase) {
       return c.json(
@@ -92,9 +105,14 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
     }
     const images = new CloudflarePackageImages(c.env.PACKAGE_IMAGES);
 
-    let rows;
+    let rows: { id: string; identifier: string; avatarUrl: string | null }[];
+    let hasMore: boolean;
     try {
-      rows = await listAvatarsForBackfill(db, limit, cursor ?? null);
+      ({ rows, hasMore } = await listAvatarsForBackfill(
+        extDb,
+        limit,
+        cursor ?? null
+      ));
     } catch {
       return c.json(errorBody(undefined, "Unable to list avatars"), 500);
     }
@@ -110,111 +128,96 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
       to: string | null;
       action: "migrated" | "cleared" | "skipped" | "failed";
     }[] = [];
+    const push = (
+      row: { id: string; identifier: string },
+      from: string | null,
+      to: string | null,
+      action: "migrated" | "cleared" | "skipped" | "failed"
+    ) => {
+      if (action === "migrated") migrated += 1;
+      else if (action === "cleared") cleared += 1;
+      else if (action === "skipped") skipped += 1;
+      else failed += 1;
+      details.push({
+        id: row.id,
+        identifier: row.identifier,
+        from,
+        to,
+        action
+      });
+    };
 
     for (const row of rows) {
       const from = row.avatarUrl;
       // Trusted GitHub + already-frozen CDN pass through; empties skipped.
       if (!from) {
-        skipped += 1;
-        details.push({
-          id: row.id,
-          identifier: row.identifier,
-          from,
-          to: from,
-          action: "skipped"
-        });
+        push(row, from, from, "skipped");
         continue;
       }
       if (isDeveloperAssetUrl(from) || normalizeTrustedAvatarUrl(from)) {
-        skipped += 1;
-        details.push({
-          id: row.id,
-          identifier: row.identifier,
-          from,
-          to: from,
-          action: "skipped"
-        });
+        push(row, from, from, "skipped");
         continue;
       }
 
       const classification = classifyAvatarUrl(from);
       if (classification.status === "empty") {
-        skipped += 1;
-        details.push({
-          id: row.id,
-          identifier: row.identifier,
-          from,
-          to: from,
-          action: "skipped"
-        });
+        push(row, from, from, "skipped");
         continue;
       }
 
       let outcome;
       try {
+        // Dry runs inspect and prepare sources but create no CDN objects.
         outcome = await freezeAvatar({
           source: from,
           developerId: row.id,
           store,
           images,
-          publicBase
+          publicBase,
+          dryRun: dry_run
         });
       } catch {
-        failed += 1;
-        details.push({
-          id: row.id,
-          identifier: row.identifier,
-          from,
-          to: null,
-          action: "failed"
-        });
+        push(row, from, null, "failed");
         continue;
       }
 
       if (outcome.status === "frozen") {
-        migrated += 1;
-        details.push({
-          id: row.id,
-          identifier: row.identifier,
-          from,
-          to: outcome.url,
-          action: "migrated"
-        });
-        if (!dry_run) {
-          try {
-            await setDeveloperAvatarUrl(db, row.id, outcome.url);
-          } catch {
-            failed += 1;
-            details[details.length - 1]!.action = "failed";
-            details[details.length - 1]!.to = null;
-          }
+        if (dry_run) {
+          push(row, from, outcome.url, "migrated");
+          continue;
+        }
+        try {
+          // Stale freezes (a newer avatar saved concurrently) are no-ops.
+          const written = await setDeveloperAvatarUrl(
+            extDb,
+            row.id,
+            outcome.url,
+            from,
+            auth.userId
+          );
+          push(row, from, outcome.url, written ? "migrated" : "skipped");
+        } catch {
+          push(row, from, null, "failed");
         }
       } else if (outcome.status === "cleared") {
-        cleared += 1;
-        details.push({
-          id: row.id,
-          identifier: row.identifier,
-          from,
-          to: null,
-          action: "cleared"
-        });
-        if (!dry_run) {
-          try {
-            await setDeveloperAvatarUrl(db, row.id, null);
-          } catch {
-            failed += 1;
-            details[details.length - 1]!.action = "failed";
-          }
+        if (dry_run) {
+          push(row, from, null, "cleared");
+          continue;
+        }
+        try {
+          const written = await setDeveloperAvatarUrl(
+            extDb,
+            row.id,
+            null,
+            from,
+            auth.userId
+          );
+          push(row, from, null, written ? "cleared" : "skipped");
+        } catch {
+          push(row, from, null, "failed");
         }
       } else {
-        failed += 1;
-        details.push({
-          id: row.id,
-          identifier: row.identifier,
-          from,
-          to: null,
-          action: "failed"
-        });
+        push(row, from, null, "failed");
       }
     }
 
@@ -226,7 +229,7 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
           cleared,
           skipped,
           failed,
-          next_cursor: rows.length ? rows[rows.length - 1]!.id : null,
+          next_cursor: hasMore ? rows[rows.length - 1]!.id : null,
           details
         }
       },

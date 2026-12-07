@@ -12,10 +12,15 @@ interface TrustedAvatarSource {
 function normalizeGithubAvatar(url: URL): string | undefined {
   const userId = url.pathname.match(/^\/u\/(\d+)\/?$/)?.[1];
   if (!userId) return undefined;
+  // `v` is GitHub's own short cache-buster (today a single digit). Bound it
+  // so a hostile query can't inflate the stored URL past the 2,048-char
+  // input limit; anything else drops `v` and keeps the stable identity URL.
   const version = url.searchParams.get("v");
-  return version
-    ? `https://avatars.githubusercontent.com/u/${userId}?s=128&v=${encodeURIComponent(version)}`
-    : `https://avatars.githubusercontent.com/u/${userId}?s=128`;
+  const safeVersion =
+    version && /^[\w-]{1,16}$/.test(version)
+      ? `?s=128&v=${encodeURIComponent(version)}`
+      : "?s=128";
+  return `https://avatars.githubusercontent.com/u/${userId}${safeVersion}`;
 }
 
 export const TRUSTED_AVATAR_SOURCES: TrustedAvatarSource[] = [
