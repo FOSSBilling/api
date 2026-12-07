@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  developerAssetKey,
   isDeveloperAssetUrl,
   isTrustedAvatarUrl,
   normalizeTrustedAvatarUrl
@@ -61,6 +62,17 @@ describe("avatar trust table", () => {
     expect(isDeveloperAssetUrl(CDN.replace(".png", ".svg"))).toBe(true);
     expect(isDeveloperAssetUrl(`${CDN}?v=4`)).toBe(false);
   });
+
+  it("derives storage keys only from frozen CDN avatars", () => {
+    expect(developerAssetKey(CDN)).toBe(
+      "developers/019a0000-0000-7000-8000-000000000001/avatars/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png"
+    );
+    expect(developerAssetKey(`${GITHUB}?v=4`)).toBeUndefined();
+    expect(
+      developerAssetKey("https://talkieon.com/icon-512.png")
+    ).toBeUndefined();
+    expect(developerAssetKey("not a url")).toBeUndefined();
+  });
 });
 
 describe("classifyAvatarUrl", () => {
@@ -96,6 +108,8 @@ describe("freezeAvatar", () => {
     );
     const put = vi.fn().mockResolvedValue(undefined);
     const images = {
+      // AVIF output is ignored: nothing serves avatar AVIFs, so only the
+      // PNG is stored.
       prepare: vi.fn().mockResolvedValue([
         { format: "png", bytes: pngBytes() },
         { format: "avif", bytes: pngBytes() }
@@ -115,7 +129,7 @@ describe("freezeAvatar", () => {
       publicBase: "https://extensions-assets.fossbilling.net"
     });
     expect(outcome.status).toBe("frozen");
-    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenCalledOnce();
     expect(String(put.mock.calls[0]?.[0])).toMatch(
       new RegExp(`^developers/${developerId}/avatars/[0-9a-f]{64}\\.png$`)
     );

@@ -222,6 +222,50 @@ export function b2ObjectStore(
       await response.body?.cancel();
       if (!response.ok && response.status !== 404)
         throw unavailable("Package cleanup failed");
+    },
+    async list(prefix) {
+      // Prefixes are operator-chosen sweep roots, not caller input: still
+      // constrained to the two top-level trees so a bad caller cannot
+      // wander the bucket.
+      if (!/^(?:developers|extensions)\/[A-Za-z0-9/_-]{0,100}$/.test(prefix))
+        throw unavailable("Invalid storage listing prefix");
+      const listed: { key: string; lastModified: string | null }[] = [];
+      let continuationToken: string | undefined;
+      // Tens of keys in practice; the cap is a backstop, not a budget.
+      for (let page = 0; page < 100; page++) {
+        const url = new URL(
+          `${origin.href.replace(/\/$/, "")}/${bucket}/${kind === "packages" ? "packages/" : ""}`
+        );
+        url.searchParams.set("list-type", "2");
+        url.searchParams.set("prefix", prefix);
+        url.searchParams.set("max-keys", "1000");
+        if (continuationToken)
+          url.searchParams.set("continuation-token", continuationToken);
+        const response = await request(url, { method: "GET" });
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw unavailable("Package storage listing failed");
+        }
+        const xml = await response.text();
+        for (const entry of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+          const body = entry[1] ?? "";
+          const key = /<Key>([\s\S]*?)<\/Key>/.exec(body)?.[1];
+          if (!key) continue;
+          const lastModified =
+            /<LastModified>([\s\S]*?)<\/LastModified>/.exec(body)?.[1] ?? null;
+          listed.push({ key, lastModified });
+        }
+        const truncated = /<IsTruncated>(true|false)<\/IsTruncated>/.exec(
+          xml
+        )?.[1];
+        if (truncated !== "true") return listed;
+        continuationToken =
+          /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(
+            xml
+          )?.[1];
+        if (!continuationToken) return listed;
+      }
+      throw unavailable("Package storage listing exceeded page limit");
     }
   };
 }

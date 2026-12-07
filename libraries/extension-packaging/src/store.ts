@@ -1,5 +1,11 @@
 import { PackageError } from "./errors";
 
+export interface StoredObject {
+  key: string;
+  // S3 LastModified; null when the backend does not report one.
+  lastModified: string | null;
+}
+
 export interface PackageStore {
   put(
     key: string,
@@ -13,6 +19,9 @@ export interface PackageStore {
     maxBytes?: number
   ): Promise<Uint8Array<ArrayBuffer> | null>;
   delete(key: string): Promise<void>;
+  // Keys under prefix, oldest first. Used by one-shot orphan sweeps —
+  // there is no live listing path in request handling.
+  list(prefix: string): Promise<StoredObject[]>;
 }
 
 export interface PackageUploadStore extends PackageStore {

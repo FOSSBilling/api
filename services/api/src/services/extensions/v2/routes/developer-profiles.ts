@@ -38,6 +38,7 @@ import { revalidateExtensions } from "../revalidate";
 import { CloudflarePackageImages } from "../../../../lib/adapters/cloudflare/package-images";
 import { packageStore } from "../packages/store";
 import {
+  developerAssetKey,
   isDeveloperAssetUrl,
   normalizeTrustedAvatarUrl
 } from "../avatars/trust";
@@ -246,6 +247,14 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // treating every retry as a fresh avatar edit. Creations have no id yet
     // and keep the post-write freeze below. Gated on the write budget so
     // requests the upsert will reject never pay for a fetch + transform.
+    //
+    // The pre-write ref doubles as the orphan baseline: a successful write
+    // that replaces a frozen custom deletes the old CDN key below. Fetched
+    // unconditionally — profile saves are rare human actions, and every
+    // avatar transition (external, trusted, cleared, or omitted-then-nulled
+    // by the upsert) can orphan the previous frozen key.
+    const ownRefBefore = await db.getOwnRef(auth.userId);
+    const previousAvatar = ownRefBefore?.data?.avatarUrl ?? undefined;
     let avatarNeedsFreeze =
       !trustedNormalized &&
       !!rawBody.avatar_url &&
@@ -253,7 +262,7 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     if (avatarNeedsFreeze && rawBody.avatar_url) {
       try {
         const deps = avatarFreezeDeps(c, platform);
-        const ownRef = deps ? await db.getOwnRef(auth.userId) : null;
+        const ownRef = ownRefBefore;
         const budgeted = ownRef?.data
           ? await db.writeBudgetAvailable(auth.userId)
           : false;
@@ -358,6 +367,23 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
         // Intentionally swallowed: see above.
       }
     }
+    // Orphan cleanup: the write replaced the previous avatar, so a frozen
+    // custom that is no longer referenced is deleted from B2. Best-effort
+    // and exact-key only — a concurrent freeze may have written other keys
+    // under this profile, and asset plumbing must never fail the request.
+    // AVIF siblings (pre-cleanup freezes wrote one alongside the PNG) carry
+    // a different checksum and cannot be derived from the PNG URL; they are
+    // left to the one-shot orphan sweep.
+    if (previousAvatar && previousAvatar !== (data.avatar_url ?? undefined)) {
+      const oldKey = developerAssetKey(previousAvatar);
+      if (oldKey) {
+        try {
+          await avatarFreezeDeps(c, platform)?.store.delete(oldKey);
+        } catch {
+          // Intentionally swallowed: see above.
+        }
+      }
+    }
     return c.json({ result: data }, 200);
   });
 
@@ -393,6 +419,11 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     const db = new DeveloperProfilesDatabase(
       getExtensionsDb(c.env.DB_EXTENSIONS)
     );
+    // Orphan baseline: a frozen custom is deleted from B2 after the row is
+    // gone. The profile has no extensions attached (the delete guards on
+    // that), so nothing else can reference this key.
+    const before = await db.getOwn(auth.userId);
+    const previousAvatar = before?.data?.avatar_url ?? undefined;
     const { data, error } = await db.deleteOwn(auth.userId);
     if (error || !data) {
       return c.json(
@@ -407,6 +438,17 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // (it is a no-op today while no cached route carries 'developers', but
     // keeps this endpoint correct if that ever changes).
     revalidateExtensions(c);
+    const oldKey = previousAvatar
+      ? developerAssetKey(previousAvatar)
+      : undefined;
+    if (oldKey) {
+      try {
+        await packageStore(c)?.delete(oldKey);
+      } catch {
+        // Best-effort: the row is already gone; a failed delete leaves an
+        // orphan for the sweep rather than failing the request.
+      }
+    }
     return c.json({ result: data }, 200);
   });
 

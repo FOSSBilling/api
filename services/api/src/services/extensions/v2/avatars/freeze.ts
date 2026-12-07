@@ -215,10 +215,11 @@ export async function freezeAvatar(input: {
     return { status: "cleared" };
   }
   const png = variants.find((variant) => variant.format === "png");
-  const avif = variants.find((variant) => variant.format === "avif");
   const svg = variants.find((variant) => variant.format === "svg");
-  // Sanitized SVGs store as-is (parity with extension icons); rasters
-  // prefer PNG with an AVIF sibling.
+  // Sanitized SVGs store as-is (parity with extension icons); rasters store
+  // PNG only. AVIF siblings are intentionally not written: nothing serves
+  // them (the directory renders the avatar URL directly, with no <picture>
+  // derivation the way icons have), so they would be write-only orphans.
   if (svg && !png) {
     const checksum = await sha256(svg.bytes);
     const key = `developers/${developerId}/avatars/${checksum}.svg`;
@@ -238,14 +239,6 @@ export async function freezeAvatar(input: {
   if (!dryRun) {
     try {
       await store.put(key, png.bytes, checksum);
-      if (avif) {
-        const avifChecksum = await sha256(avif.bytes);
-        await store.put(
-          `developers/${developerId}/avatars/${avifChecksum}.avif`,
-          avif.bytes,
-          avifChecksum
-        );
-      }
     } catch {
       return { status: "failed", reason: "asset-store-unavailable" };
     }

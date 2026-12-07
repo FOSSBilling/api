@@ -88,7 +88,8 @@ describe("package preparation outside Cloudflare", () => {
       get: async (key) => objects.get(key) ?? null,
       delete: async (key) => {
         objects.delete(key);
-      }
+      },
+      list: async () => []
     };
     const icon = new Uint8Array(
       new TextEncoder().encode(
