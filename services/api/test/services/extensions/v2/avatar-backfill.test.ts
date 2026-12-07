@@ -1,8 +1,16 @@
 import { describe, it, expect, vi } from "vitest";
 import { env } from "cloudflare:workers";
-import { setupExtensionsV2Tests, db, authHeaders, post } from "./harness";
+import {
+  setupExtensionsV2Tests,
+  db,
+  authHeaders,
+  post,
+  put,
+  sampleDeveloper
+} from "./harness";
 import { insertUser, insertDeveloper } from "./db-fixtures";
 import { getExtensionsDb } from "../../../../src/lib/db";
+import { DeveloperProfilesDatabase } from "../../../../src/services/extensions/v2/db/developer-profiles";
 import { setDeveloperAvatarUrl } from "../../../../src/services/extensions/v2/avatars/backfill";
 
 // Hoisted so no suite can make a real network call.
@@ -44,12 +52,12 @@ function mockAvatarFetch() {
     EXTENSION_ASSETS_S3_SECRET_ACCESS_KEY: "test-secret",
     EXTENSION_ASSETS_PUBLIC_URL: "https://extensions-assets.fossbilling.net"
   });
-  // Fake S3 for asset puts (always 200) + canned avatar bytes for source
-  // fetches. Mirrors packages.test.ts's mockB2 for the S3 half.
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const request =
       typeof input === "string" ? new Request(input, init) : (input as Request);
-    if (request.url.includes("s3.test-region.backblazeb2.com")) {
+    const url = new URL(request.url);
+    if (url.hostname === "s3.test-region.backblazeb2.com") {
+      if (request.method !== "PUT") return new Response(null, { status: 405 });
       return new Response(null, { status: 200 });
     }
     return new Response(png, {
@@ -206,7 +214,6 @@ describe("POST /moderation/avatars/backfill", () => {
   });
 
   it("setDeveloperAvatarUrl: stale expected value is a no-op, revoked actor is denied", async () => {
-    mockAvatarFetch();
     const extDb = getExtensionsDb(db);
     await insertUser(db, { id: "mod-1", is_moderator: 1 });
     await insertDeveloper(db, {
@@ -247,5 +254,84 @@ describe("POST /moderation/avatars/backfill", () => {
       })
     ).toBe("denied");
     expect(await avatarUrl("cas-dev")).toBe(CUSTOM_AVATAR);
+  });
+
+  it("writeBudgetAvailable mirrors the upsert guards", async () => {
+    const database = new DeveloperProfilesDatabase(getExtensionsDb(db));
+    await insertUser(db, { id: "spender" });
+    expect(await database.writeBudgetAvailable("spender")).toBe(true);
+    // Exhaust the daily write allowance: upsertOwn would 429 from here.
+    for (let i = 0; i < 20; i++) {
+      await db
+        .prepare(
+          "INSERT INTO developer_history (id, developer_id, type, name, url, changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)"
+        )
+        .bind(
+          `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+          "00000000-0000-4000-8000-000000000000",
+          "user",
+          "Spender",
+          null,
+          "spender"
+        )
+        .run();
+    }
+    expect(await database.writeBudgetAvailable("spender")).toBe(false);
+    // Deactivated accounts fail even with budget left.
+    await insertUser(db, { id: "gone" });
+    await db
+      .prepare("UPDATE users SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?")
+      .bind("gone")
+      .run();
+    expect(await database.writeBudgetAvailable("gone")).toBe(false);
+  });
+
+  it("over-budget updates never pay for a pre-freeze fetch", async () => {
+    const { fetchMock } = mockAvatarFetch();
+    const headers = await authHeaders("throttled-owner");
+    // Creation succeeds (no avatar, no freeze), then the budget is spent.
+    expect(
+      (
+        await put(
+          "/extensions/v2/developers/me",
+          headers,
+          sampleDeveloper({ id: "throttled-dev" })
+        )
+      ).status
+    ).toBe(200);
+    const profile = await db
+      .prepare("SELECT id FROM developers WHERE identifier = ?")
+      .bind("throttled-dev")
+      .first<{ id: string }>();
+    for (let i = 0; i < 20; i++) {
+      await db
+        .prepare(
+          "INSERT INTO developer_history (id, developer_id, type, name, url, changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)"
+        )
+        .bind(
+          `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+          profile!.id,
+          "user",
+          "Throttled",
+          null,
+          "throttled-owner"
+        )
+        .run();
+    }
+    fetchMock.mockClear();
+    const rejected = await put("/extensions/v2/developers/me", headers, {
+      ...sampleDeveloper({ id: "throttled-dev" }),
+      avatar_url: CUSTOM_AVATAR
+    });
+    expect(rejected.status).toBe(429);
+    // Gated pre-freeze: the external host was never fetched.
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(
+          typeof input === "string" ? input : (input as Request).url
+        ).includes("talkieon.com")
+      )
+    ).toBe(false);
+    expect(await avatarUrl("throttled-dev")).toBeNull();
   });
 });

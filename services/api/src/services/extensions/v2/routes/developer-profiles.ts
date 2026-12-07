@@ -244,7 +244,8 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // frozen CDN URL upsertOwn already stores. The upsert then sees no
     // change (replay path: no budget spent, no approval cleared) instead of
     // treating every retry as a fresh avatar edit. Creations have no id yet
-    // and keep the post-write freeze below.
+    // and keep the post-write freeze below. Gated on the write budget so
+    // requests the upsert will reject never pay for a fetch + transform.
     let avatarNeedsFreeze =
       !trustedNormalized &&
       !!rawBody.avatar_url &&
@@ -253,7 +254,10 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
       try {
         const deps = avatarFreezeDeps(c, platform);
         const ownRef = deps ? await db.getOwnRef(auth.userId) : null;
-        if (deps && ownRef?.data) {
+        const budgeted = ownRef?.data
+          ? await db.writeBudgetAvailable(auth.userId)
+          : false;
+        if (deps && ownRef?.data && budgeted) {
           const pre = await freezeAvatar({
             source: rawBody.avatar_url,
             developerId: ownRef.data.id,
