@@ -3,7 +3,11 @@ import { boundedBytes } from "@fossbilling/extension-packaging/store";
 import { PackageError } from "@fossbilling/extension-packaging/errors";
 import type { PackageUploadStore } from "@fossbilling/extension-packaging/store";
 import type { PackageImageProcessor } from "@fossbilling/extension-packaging/images";
-import { isDeveloperAssetUrl, normalizeTrustedAvatarUrl } from "./trust";
+import {
+  isDeveloperAssetUrl,
+  isOwnDeveloperAssetUrl,
+  normalizeTrustedAvatarUrl
+} from "./trust";
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_FETCH_TIMEOUT_MS = 15_000;
@@ -32,6 +36,24 @@ export function classifyAvatarUrl(
   if (trusted) return { status: "trusted", url: trusted };
   if (isDeveloperAssetUrl(trimmed)) return { status: "cdn", url: trimmed };
   return { status: "failed", reason: "needs-fetch" };
+}
+
+// Whether saving this avatar_url must go through the freeze. Trusted
+// avatars are already canonical and own-prefix CDN keys are already frozen;
+// everything else (externals and foreign CDN keys, which are re-frozen into
+// the writer's own prefix instead of adopted) needs a fetch. Null
+// developerId is the creation path: no profile owns a prefix yet, so every
+// non-trusted URL freezes.
+export function needsAvatarFreeze(
+  source: string | null | undefined,
+  developerId: string | null
+): boolean {
+  if (!source) return false;
+  const trimmed = source.trim();
+  if (!trimmed) return false;
+  if (normalizeTrustedAvatarUrl(trimmed)) return false;
+  if (developerId && isOwnDeveloperAssetUrl(trimmed, developerId)) return false;
+  return true;
 }
 
 function unavailable(message: string): PackageError {
@@ -205,7 +227,12 @@ export async function freezeAvatar(input: {
 
   let variants;
   try {
-    variants = await images.prepare(bytes as Uint8Array<ArrayBuffer>, false);
+    // PNG-only: nothing serves avatar AVIFs (see the stored-output comment
+    // below), so skip the AVIF transform entirely rather than letting its
+    // failure fail a freeze the PNG would have satisfied.
+    variants = await images.prepare(bytes as Uint8Array<ArrayBuffer>, false, {
+      formats: ["png"]
+    });
   } catch (error) {
     // 503 from the Images binding is transient — surface as failed so the
     // caller can retry rather than blanking a working avatar.

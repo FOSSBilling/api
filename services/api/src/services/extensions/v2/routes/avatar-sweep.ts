@@ -122,7 +122,27 @@ export function registerAvatarSweepRoutes(app: ExtensionsV2App): void {
     const deleted: string[] = [];
     const failed: string[] = [];
     if (!dry_run) {
-      for (const key of orphans) {
+      // Re-read references immediately before deleting: a profile may have
+      // adopted an orphan key in the seconds since the listing. Writes now
+      // re-freeze foreign keys instead of adopting them, so this is
+      // defense-in-depth for keys shared before that guard existed.
+      const { data: freshUrls, error: freshError } = await db.listAvatarUrls();
+      if (freshError || !freshUrls) {
+        return c.json(
+          errorBody(freshError, "Unable to re-check stored avatars"),
+          500
+        );
+      }
+      const fresh = new Set(
+        findAvatarOrphans(
+          stored,
+          freshUrls,
+          Date.now(),
+          older_than_days * 86400_000
+        )
+      );
+      const targets = orphans.filter((key) => fresh.has(key));
+      for (const key of targets) {
         try {
           await store.delete(key);
           deleted.push(key);

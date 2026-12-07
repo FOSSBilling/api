@@ -144,13 +144,30 @@ describe("B2 object storage", () => {
 
   it("lists keys under a prefix with last-modified times, following pages", async () => {
     const requests: Request[] = [];
-    const page = (truncated: boolean) =>
-      `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>${truncated}</IsTruncated>${truncated ? "<NextContinuationToken>tok</NextContinuationToken>" : ""}<Contents><Key>developers/019a0000-0000-7000-8000-000000000001/avatars/abc.png</Key><LastModified>2026-01-01T00:00:00.000Z</LastModified></Contents></ListBucketResult>`;
+    const entry = (key: string, lastModified: string) =>
+      `<Contents><Key>${key}</Key><LastModified>${lastModified}</LastModified></Contents>`;
+    const page = (truncated: boolean, contents: string) =>
+      `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>${truncated}</IsTruncated>${truncated ? "<NextContinuationToken>tok</NextContinuationToken>" : ""}${contents}</ListBucketResult>`;
+    const pages = [
+      page(
+        true,
+        entry(
+          "developers/019a0000-0000-7000-8000-000000000001/avatars/new.png",
+          "2026-02-01T00:00:00.000Z"
+        )
+      ),
+      page(
+        false,
+        entry(
+          "developers/019a0000-0000-7000-8000-000000000001/avatars/old.png",
+          "2026-01-01T00:00:00.000Z"
+        )
+      )
+    ];
     let calls = 0;
     vi.stubGlobal("fetch", async (request: Request) => {
       requests.push(request);
-      calls += 1;
-      return new Response(page(calls === 1), {
+      return new Response(pages[Math.min(calls++, pages.length - 1)], {
         headers: { "Content-Type": "application/xml" }
       });
     });
@@ -164,11 +181,17 @@ describe("B2 object storage", () => {
       "assets"
     );
     const listed = await storage.list("developers/");
-    expect(listed).toHaveLength(2);
-    expect(listed[0]).toEqual({
-      key: "developers/019a0000-0000-7000-8000-000000000001/avatars/abc.png",
-      lastModified: "2026-01-01T00:00:00.000Z"
-    });
+    // Pages arrive newest-first; the store returns oldest-first.
+    expect(listed).toEqual([
+      {
+        key: "developers/019a0000-0000-7000-8000-000000000001/avatars/old.png",
+        lastModified: "2026-01-01T00:00:00.000Z"
+      },
+      {
+        key: "developers/019a0000-0000-7000-8000-000000000001/avatars/new.png",
+        lastModified: "2026-02-01T00:00:00.000Z"
+      }
+    ]);
     expect(requests).toHaveLength(2);
     for (const request of requests) {
       const url = new URL(request.url);
@@ -186,6 +209,30 @@ describe("B2 object storage", () => {
     await expect(storage.list("developers/" + "x".repeat(101))).rejects.toThrow(
       "prefix"
     );
+  });
+
+  it("rejects malformed listing responses instead of returning partial inventory", async () => {
+    const storage = b2ObjectStore(
+      (name) =>
+        name === "EXTENSION_ASSETS_PUBLIC_URL"
+          ? "https://assets.example.test"
+          : { ...config, BUCKET: "public-assets" }[
+              name.replace("EXTENSION_ASSETS_S3_", "")
+            ],
+      "assets"
+    );
+    for (const xml of [
+      "<ListBucketResult></ListBucketResult>",
+      "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>"
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(xml))
+      );
+      await expect(storage.list("developers/")).rejects.toThrow(
+        "listing response"
+      );
+    }
   });
 
   it("rejects corrupted bodies even when checksum metadata matches", async () => {

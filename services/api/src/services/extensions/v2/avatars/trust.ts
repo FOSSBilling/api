@@ -98,3 +98,15 @@ export function developerAssetKey(source: string): string | undefined {
     return undefined;
   }
 }
+
+// Own-prefix check: frozen keys live under the profile they were frozen
+// for, so a stored CDN avatar must belong to the writing profile. Foreign
+// keys are re-frozen into the writer's own prefix instead of adopted —
+// sharing keys across profiles would break exact-key orphan cleanup.
+export function isOwnDeveloperAssetUrl(
+  source: string,
+  developerId: string
+): boolean {
+  const key = developerAssetKey(source);
+  return !!key && key.startsWith(`developers/${developerId}/avatars/`);
+}

@@ -37,12 +37,8 @@ import { DeveloperProfilesDatabase } from "../db/developer-profiles";
 import { revalidateExtensions } from "../revalidate";
 import { CloudflarePackageImages } from "../../../../lib/adapters/cloudflare/package-images";
 import { packageStore } from "../packages/store";
-import {
-  developerAssetKey,
-  isDeveloperAssetUrl,
-  normalizeTrustedAvatarUrl
-} from "../avatars/trust";
-import { freezeAvatar } from "../avatars/freeze";
+import { developerAssetKey, normalizeTrustedAvatarUrl } from "../avatars/trust";
+import { freezeAvatar, needsAvatarFreeze } from "../avatars/freeze";
 import { UsersDatabase } from "../db/users";
 import { ExtensionsV2App } from "./app";
 import type { PackageUploadStore } from "@fossbilling/extension-packaging/store";
@@ -255,10 +251,15 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // by the upsert) can orphan the previous frozen key.
     const ownRefBefore = await db.getOwnRef(auth.userId);
     const previousAvatar = ownRefBefore?.data?.avatarUrl ?? undefined;
-    let avatarNeedsFreeze =
-      !trustedNormalized &&
-      !!rawBody.avatar_url &&
-      !isDeveloperAssetUrl(rawBody.avatar_url.trim());
+    // Own-prefix CDN avatars pass through; foreign CDN keys are re-frozen
+    // into this profile's prefix instead of adopted, so frozen keys stay
+    // exclusive to one profile and exact-key cleanup stays safe.
+    // Creations have no id yet, so every non-trusted URL freezes (the
+    // post-write freeze below stores it under the new id).
+    let avatarNeedsFreeze = needsAvatarFreeze(
+      rawBody.avatar_url,
+      ownRefBefore?.data?.id ?? null
+    );
     if (avatarNeedsFreeze && rawBody.avatar_url) {
       try {
         const deps = avatarFreezeDeps(c, platform);
@@ -369,16 +370,23 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     }
     // Orphan cleanup: the write replaced the previous avatar, so a frozen
     // custom that is no longer referenced is deleted from B2. Best-effort
-    // and exact-key only — a concurrent freeze may have written other keys
-    // under this profile, and asset plumbing must never fail the request.
-    // AVIF siblings (pre-cleanup freezes wrote one alongside the PNG) carry
-    // a different checksum and cannot be derived from the PNG URL; they are
-    // left to the one-shot orphan sweep.
+    // and exact-key only — frozen keys are exclusive to one profile (foreign
+    // keys are re-frozen, never adopted), and asset plumbing must never fail
+    // the request. AVIF siblings (pre-cleanup freezes wrote one alongside
+    // the PNG) carry a different checksum and cannot be derived from the PNG
+    // URL; they are left to the one-shot orphan sweep.
     if (previousAvatar && previousAvatar !== (data.avatar_url ?? undefined)) {
       const oldKey = developerAssetKey(previousAvatar);
       if (oldKey) {
         try {
-          await avatarFreezeDeps(c, platform)?.store.delete(oldKey);
+          // Re-read before deleting: a concurrent save may have restored
+          // this key after the pre-write snapshot — only delete while it
+          // stays unreferenced. Storage-only client: cleanup must not depend
+          // on image processing being available.
+          const current = (await db.getOwnRef(auth.userId))?.data?.avatarUrl;
+          if (current !== previousAvatar) {
+            await packageStore(c)?.delete(oldKey);
+          }
         } catch {
           // Intentionally swallowed: see above.
         }

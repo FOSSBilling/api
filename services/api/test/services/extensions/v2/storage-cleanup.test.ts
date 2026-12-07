@@ -51,6 +51,7 @@ function mockAssetStorage(listPages: string[] = []) {
   });
   const requests: Request[] = [];
   const deletes: string[] = [];
+  const prefixes: (string | null)[] = [];
   let listCalls = 0;
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const request =
@@ -61,7 +62,9 @@ function mockAssetStorage(listPages: string[] = []) {
     }
     requests.push(request);
     if (url.searchParams.get("list-type") === "2") {
-      // Repeat the last page: dry-run then live list twice.
+      prefixes.push(url.searchParams.get("prefix"));
+      // A request without a continuation token starts a fresh listing.
+      if (!url.searchParams.get("continuation-token")) listCalls = 0;
       const xml =
         listPages[Math.min(listCalls++, Math.max(listPages.length - 1, 0))] ??
         emptyListing();
@@ -83,14 +86,17 @@ function mockAssetStorage(listPages: string[] = []) {
     return new Response(null, { status: 200 });
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { requests, deletes };
+  return { requests, deletes, prefixes };
 }
 
 function emptyListing() {
   return `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated></ListBucketResult>`;
 }
 
-function listing(entries: { key: string; lastModified: string | null }[]) {
+function listing(
+  entries: { key: string; lastModified: string | null }[],
+  truncated = false
+) {
   const contents = entries
     .map(({ key, lastModified }) =>
       lastModified === null
@@ -98,7 +104,7 @@ function listing(entries: { key: string; lastModified: string | null }[]) {
         : `<Contents><Key>${key}</Key><LastModified>${lastModified}</LastModified></Contents>`
     )
     .join("");
-  return `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated>${contents}</ListBucketResult>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>${truncated}</IsTruncated>${truncated ? "<NextContinuationToken>tok</NextContinuationToken>" : ""}${contents}</ListBucketResult>`;
 }
 
 async function avatarUrl(identifier: string): Promise<string | null> {
@@ -109,6 +115,31 @@ async function avatarUrl(identifier: string): Promise<string | null> {
     .bind(identifier)
     .first<{ avatarUrl: string | null }>();
   return row?.avatarUrl ?? null;
+}
+
+// Seeds a profile whose frozen avatar lives under its own id prefix — the
+// only shape the write path stores (foreign CDN keys are re-frozen, never
+// adopted), so freeze gates treat it as already-frozen.
+async function seedOwnFrozenAvatar(
+  identifier: string,
+  owner: string
+): Promise<string> {
+  await insertDeveloper(db, {
+    identifier,
+    type: "user",
+    name: identifier,
+    owner_user_id: owner
+  });
+  const row = await db
+    .prepare("SELECT id FROM developers WHERE identifier = ?")
+    .bind(identifier)
+    .first<{ id: string }>();
+  const url = `https://extensions-assets.fossbilling.net/developers/${row!.id}/avatars/${"ab".repeat(32)}.png`;
+  await db
+    .prepare("UPDATE developers SET avatar_url = ? WHERE id = ?")
+    .bind(url, row!.id)
+    .run();
+  return url;
 }
 
 describe("findAvatarOrphans", () => {
@@ -166,13 +197,11 @@ describe("findAvatarOrphans", () => {
 describe("avatar storage cleanup", () => {
   it("deletes the frozen key when a profile replaces its avatar", async () => {
     const { deletes } = mockAssetStorage();
-    await insertDeveloper(db, {
-      identifier: "replace-dev",
-      type: "user",
-      name: "Replace",
-      owner_user_id: "replace-owner",
-      avatar_url: FROZEN_AVATAR
-    });
+    const oldUrl = await seedOwnFrozenAvatar("replace-dev", "replace-owner");
+    const oldKey = oldUrl.replace(
+      "https://extensions-assets.fossbilling.net/",
+      ""
+    );
     const headers = await authHeaders("replace-owner");
     const response = await put("/extensions/v2/developers/me", headers, {
       ...sampleDeveloper({ id: "replace-dev" }),
@@ -182,22 +211,16 @@ describe("avatar storage cleanup", () => {
     expect(await avatarUrl("replace-dev")).toBe(
       "https://avatars.githubusercontent.com/u/9754650?s=128&v=4"
     );
-    expect(deletes.some((path) => path.endsWith(`/${OLD_KEY}`))).toBe(true);
+    expect(deletes.some((path) => path.endsWith(`/${oldKey}`))).toBe(true);
   });
 
   it("leaves storage alone when the avatar does not change", async () => {
     const { deletes } = mockAssetStorage();
-    await insertDeveloper(db, {
-      identifier: "same-dev",
-      type: "user",
-      name: "Same",
-      owner_user_id: "same-owner",
-      avatar_url: FROZEN_AVATAR
-    });
+    const sameUrl = await seedOwnFrozenAvatar("same-dev", "same-owner");
     const headers = await authHeaders("same-owner");
     const response = await put("/extensions/v2/developers/me", headers, {
       ...sampleDeveloper({ id: "same-dev" }),
-      avatar_url: FROZEN_AVATAR
+      avatar_url: sameUrl
     });
     expect(response.status).toBe(200);
     expect(deletes).toEqual([]);
@@ -205,17 +228,15 @@ describe("avatar storage cleanup", () => {
 
   it("deletes the frozen key when a profile is deleted", async () => {
     const { deletes } = mockAssetStorage();
-    await insertDeveloper(db, {
-      identifier: "gone-dev",
-      type: "user",
-      name: "Gone",
-      owner_user_id: "gone-owner",
-      avatar_url: FROZEN_AVATAR
-    });
+    const oldUrl = await seedOwnFrozenAvatar("gone-dev", "gone-owner");
+    const oldKey = oldUrl.replace(
+      "https://extensions-assets.fossbilling.net/",
+      ""
+    );
     const headers = await authHeaders("gone-owner");
     const response = await del("/extensions/v2/developers/me", headers);
     expect(response.status).toBe(200);
-    expect(deletes.some((path) => path.endsWith(`/${OLD_KEY}`))).toBe(true);
+    expect(deletes.some((path) => path.endsWith(`/${oldKey}`))).toBe(true);
   });
 
   it("sweeps only old unreferenced keys, dry-run first", async () => {
@@ -223,21 +244,28 @@ describe("avatar storage cleanup", () => {
       "developers/019a0000-0000-7000-8000-000000000001/avatars/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png";
     const freshKey =
       "developers/019a0000-0000-7000-8000-000000000001/avatars/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png";
-    const { deletes } = mockAssetStorage([
-      listing([
-        { key: OLD_KEY, lastModified: "2020-01-01T00:00:00.000Z" },
-        { key: orphanKey, lastModified: "2020-01-01T00:00:00.000Z" },
-        { key: freshKey, lastModified: new Date().toISOString() }
-      ])
+    const sweptUrl = await seedOwnFrozenAvatar("swept-dev", "swept-owner");
+    const sweptKey = sweptUrl.replace(
+      "https://extensions-assets.fossbilling.net/",
+      ""
+    );
+    const { deletes, prefixes } = mockAssetStorage([
+      listing(
+        [
+          {
+            key: sweptKey,
+            lastModified: "2020-01-01T00:00:00.000Z"
+          },
+          {
+            key: orphanKey,
+            lastModified: "2020-01-01T00:00:00.000Z"
+          }
+        ],
+        true
+      ),
+      listing([{ key: freshKey, lastModified: new Date().toISOString() }])
     ]);
     await insertUser(db, { id: "mod-1", is_moderator: 1 });
-    await insertDeveloper(db, {
-      identifier: "swept-dev",
-      type: "user",
-      name: "Swept",
-      owner_user_id: "swept-owner",
-      avatar_url: FROZEN_AVATAR
-    });
     const headers = await authHeaders("mod-1");
     const dry = await post("/extensions/v2/moderation/avatars/sweep", headers, {
       dry_run: true,
@@ -255,6 +283,9 @@ describe("avatar storage cleanup", () => {
       }
     });
     expect(deletes).toEqual([]);
+    // The sweep only ever lists the avatar tree, across both pages.
+    expect(prefixes.length).toBeGreaterThan(0);
+    expect(new Set(prefixes)).toEqual(new Set(["developers/"]));
     const live = await post(
       "/extensions/v2/moderation/avatars/sweep",
       headers,
@@ -265,7 +296,7 @@ describe("avatar storage cleanup", () => {
       result: { dry_run: false, deleted: [orphanKey], failed: [] }
     });
     expect(deletes.some((path) => path.endsWith(`/${orphanKey}`))).toBe(true);
-    expect(deletes.some((path) => path.endsWith(`/${OLD_KEY}`))).toBe(false);
+    expect(deletes.some((path) => path.endsWith(`/${sweptKey}`))).toBe(false);
   });
 
   it("rejects the sweep for non-moderators", async () => {

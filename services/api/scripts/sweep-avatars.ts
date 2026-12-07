@@ -10,9 +10,10 @@ import { createHmac } from "node:crypto";
 
 const [, , ...args] = process.argv;
 const live = args.includes("--live");
-const olderThanDaysArg = args
-  .find((arg) => arg.startsWith("--older-than-days="))
-  ?.split("=")[1];
+const flagIndex = args.findIndex((arg) => arg === "--older-than-days");
+const olderThanDaysArg =
+  args.find((arg) => arg.startsWith("--older-than-days="))?.split("=")[1] ??
+  (flagIndex >= 0 ? args[flagIndex + 1] : undefined);
 const olderThanDays = olderThanDaysArg ? Number(olderThanDaysArg) : 7;
 
 const apiBase = process.env.API_BASE;

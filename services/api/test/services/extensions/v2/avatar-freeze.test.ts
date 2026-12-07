@@ -2,12 +2,14 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   developerAssetKey,
   isDeveloperAssetUrl,
+  isOwnDeveloperAssetUrl,
   isTrustedAvatarUrl,
   normalizeTrustedAvatarUrl
 } from "../../../../src/services/extensions/v2/avatars/trust";
 import {
   classifyAvatarUrl,
-  freezeAvatar
+  freezeAvatar,
+  needsAvatarFreeze
 } from "../../../../src/services/extensions/v2/avatars/freeze";
 
 afterEach(() => {
@@ -73,6 +75,40 @@ describe("avatar trust table", () => {
     ).toBeUndefined();
     expect(developerAssetKey("not a url")).toBeUndefined();
   });
+
+  it("scopes frozen keys to the profile they were frozen for", () => {
+    const ownId = "019a0000-0000-7000-8000-000000000001";
+    expect(isOwnDeveloperAssetUrl(CDN, ownId)).toBe(true);
+    expect(
+      isOwnDeveloperAssetUrl(
+        "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e3/avatars/abc.png",
+        ownId
+      )
+    ).toBe(false);
+    expect(isOwnDeveloperAssetUrl(`${GITHUB}?v=4`, ownId)).toBe(false);
+    expect(isOwnDeveloperAssetUrl("not a url", ownId)).toBe(false);
+  });
+});
+
+describe("needsAvatarFreeze", () => {
+  const ownId = "019a0000-0000-7000-8000-000000000001";
+  const foreign =
+    "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e3/avatars/abc.png";
+
+  it("passes trusted and own-prefix CDN avatars, freezes the rest", () => {
+    expect(needsAvatarFreeze(`${GITHUB}?v=4`, ownId)).toBe(false);
+    expect(needsAvatarFreeze(CDN, ownId)).toBe(false);
+    // Foreign CDN keys are re-frozen into the writer's prefix, never adopted.
+    expect(needsAvatarFreeze(foreign, ownId)).toBe(true);
+    expect(needsAvatarFreeze("https://talkieon.com/icon-512.png", ownId)).toBe(
+      true
+    );
+    expect(needsAvatarFreeze(null, ownId)).toBe(false);
+    expect(needsAvatarFreeze("  ", ownId)).toBe(false);
+    // Creations own no prefix yet: every non-trusted URL freezes.
+    expect(needsAvatarFreeze(CDN, null)).toBe(true);
+    expect(needsAvatarFreeze(`${GITHUB}?v=4`, null)).toBe(false);
+  });
 });
 
 describe("classifyAvatarUrl", () => {
@@ -130,6 +166,10 @@ describe("freezeAvatar", () => {
     });
     expect(outcome.status).toBe("frozen");
     expect(put).toHaveBeenCalledOnce();
+    // Raster freezes request PNG only: nothing serves avatar AVIFs.
+    expect(images.prepare).toHaveBeenCalledWith(expect.any(Uint8Array), false, {
+      formats: ["png"]
+    });
     expect(String(put.mock.calls[0]?.[0])).toMatch(
       new RegExp(`^developers/${developerId}/avatars/[0-9a-f]{64}\\.png$`)
     );

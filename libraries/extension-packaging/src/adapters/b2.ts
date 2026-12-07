@@ -258,12 +258,30 @@ export function b2ObjectStore(
         const truncated = /<IsTruncated>(true|false)<\/IsTruncated>/.exec(
           xml
         )?.[1];
-        if (truncated !== "true") return listed;
+        if (truncated === "false") {
+          // S3 returns keys in byte order, not by time — sort the complete
+          // set so sweep output is deterministic.
+          listed.sort((a, b) =>
+            a.lastModified === b.lastModified
+              ? 0
+              : a.lastModified === null
+                ? 1
+                : b.lastModified === null
+                  ? -1
+                  : a.lastModified < b.lastModified
+                    ? -1
+                    : 1
+          );
+          return listed;
+        }
+        if (truncated !== "true")
+          throw unavailable("Invalid package storage listing response");
         continuationToken =
           /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(
             xml
           )?.[1];
-        if (!continuationToken) return listed;
+        if (!continuationToken)
+          throw unavailable("Invalid package storage listing response");
       }
       throw unavailable("Package storage listing exceeded page limit");
     }
