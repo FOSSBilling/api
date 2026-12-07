@@ -32,6 +32,17 @@ export async function listAvatarsForBackfill(
 
 export type AvatarWriteResult = "written" | "stale" | "denied";
 
+type AvatarWriteScope =
+  // Moderator backfill: any row, but only while the actor is still a
+  // moderator. The union is discriminated so an unscoped call (neither
+  // mode) is a compile error, not a silent any-active-account write.
+  | { requireModerator: true; owner?: never }
+  // Self-service profile write: only the row the caller still owns.
+  | {
+      requireModerator?: false;
+      owner: { ownerUserId: string; ownershipEpoch: number };
+    };
+
 // Direct UPDATE that preserves approval state: freezing swaps the same image
 // from external to CDN, so it must not invalidate manual approval the way a
 // user-chosen avatar change does in upsertOwn.
@@ -50,9 +61,7 @@ export async function setDeveloperAvatarUrl(
     avatarUrl: string | null;
     expectedCurrent: string | null;
     actorUserId: string;
-    requireModerator?: boolean;
-    owner?: { ownerUserId: string; ownershipEpoch: number };
-  }
+  } & AvatarWriteScope
 ): Promise<AvatarWriteResult> {
   const {
     developerId,
@@ -86,20 +95,16 @@ export async function setDeveloperAvatarUrl(
     .run();
   if (result.meta?.changes) return "written";
   // No row matched: distinguish a revoked actor (deny) from a moved target
-  // (stale) so callers can answer 403 vs. no-op instead of guessing.
-  let actor:
-    { deleted_at: string | null; is_moderator: number | null } | undefined;
-  try {
-    const diagnosed = (await db.$client
-      .prepare("SELECT deleted_at, is_moderator FROM users WHERE id = ?")
-      .bind(actorUserId)
-      .all()) as unknown as {
-      results?: { deleted_at: string | null; is_moderator: number | null }[];
-    };
-    actor = diagnosed.results?.[0];
-  } catch {
-    actor = undefined;
-  }
+  // (stale) so callers can answer 403 vs. no-op instead of guessing. A
+  // diagnostic-query failure propagates rather than masquerading as a
+  // revoked moderator — the backfill maps it to `failed`, not a 403 abort.
+  const diagnosed = (await db.$client
+    .prepare("SELECT deleted_at, is_moderator FROM users WHERE id = ?")
+    .bind(actorUserId)
+    .all()) as unknown as {
+    results?: { deleted_at: string | null; is_moderator: number | null }[];
+  };
+  const actor = diagnosed.results?.[0];
   if (!actor || actor.deleted_at !== null) return "denied";
   if (requireModerator && actor.is_moderator !== 1) return "denied";
   return "stale";
