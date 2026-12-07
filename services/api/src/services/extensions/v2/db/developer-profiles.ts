@@ -120,6 +120,23 @@ export class DeveloperProfilesDatabase {
       return databaseError("getOwnRef", error);
     }
   }
+  // Cheap advisory pre-check for the avatar pre-freeze: mirrors the guards
+  // that would reject the upsert (inactive account, exhausted daily write
+  // budget) so rejected requests never pay for a remote fetch + Images
+  // transform. Advisory only — upsertOwn re-checks atomically, so a race
+  // here just means a wasted freeze, never a bad write.
+  async writeBudgetAvailable(userId: string): Promise<boolean> {
+    try {
+      const [row] = await this.db
+        .select({ available: profileBudgetAvailable(userId) })
+        .from(users)
+        .where(and(eq(users.id, userId), isNull(users.deletedAt)));
+      return !!row && !!row.available;
+    } catch {
+      return false;
+    }
+  }
+
   async getOwn(
     userId: string
   ): Promise<
