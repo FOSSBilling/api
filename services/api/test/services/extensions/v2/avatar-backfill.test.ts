@@ -44,19 +44,13 @@ function mockAvatarFetch() {
     EXTENSION_ASSETS_S3_SECRET_ACCESS_KEY: "test-secret",
     EXTENSION_ASSETS_PUBLIC_URL: "https://extensions-assets.fossbilling.net"
   });
-  const objects = new Map<string, ArrayBuffer>();
+  // Fake S3 for asset puts (always 200) + canned avatar bytes for source
+  // fetches. Mirrors packages.test.ts's mockB2 for the S3 half.
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const request =
       typeof input === "string" ? new Request(input, init) : (input as Request);
-    const url = new URL(request.url);
-    if (url.hostname === "s3.test-region.backblazeb2.com") {
-      if (request.method === "PUT") {
-        objects.set(url.pathname, await request.arrayBuffer());
-        return new Response(null, { status: 200 });
-      }
-      const object = objects.get(url.pathname);
-      if (!object) return new Response(null, { status: 404 });
-      return new Response(object, { status: 200 });
+    if (request.url.includes("s3.test-region.backblazeb2.com")) {
+      return new Response(null, { status: 200 });
     }
     return new Response(png, {
       status: 200,
@@ -64,7 +58,7 @@ function mockAvatarFetch() {
     });
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { fetchMock, objects };
+  return { fetchMock };
 }
 
 async function avatarUrl(identifier: string): Promise<string | null> {

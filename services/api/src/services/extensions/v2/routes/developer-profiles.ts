@@ -45,6 +45,37 @@ import { freezeAvatar } from "../avatars/freeze";
 import { setDeveloperAvatarUrl } from "../avatars/backfill";
 import { UsersDatabase } from "../db/users";
 import { ExtensionsV2App } from "./app";
+import type { PackageUploadStore } from "@fossbilling/extension-packaging/store";
+import type { PackageImageProcessor } from "@fossbilling/extension-packaging/images";
+import type { PlatformContext } from "../../../../lib/context";
+import type { Context } from "hono";
+
+// Storage + Images backing for avatar freezes. Null when unconfigured (the
+// external URL stays until a retry or the backfill) or misconfigured (same;
+// never fail a profile save over asset plumbing).
+function avatarFreezeDeps(
+  c: Context<{ Bindings: CloudflareBindings }>,
+  platform: PlatformContext
+): {
+  store: PackageUploadStore;
+  images: PackageImageProcessor;
+  publicBase: string;
+} | null {
+  try {
+    const store = packageStore(c);
+    const publicBase = platform.getEnv("EXTENSION_ASSETS_PUBLIC_URL");
+    const imagesBinding = (c.env as { PACKAGE_IMAGES?: ImagesBinding })
+      .PACKAGE_IMAGES;
+    if (!store || !publicBase || !imagesBinding) return null;
+    return {
+      store,
+      images: new CloudflarePackageImages(imagesBinding),
+      publicBase
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
   const listDevelopersRoute = createRoute({
@@ -220,30 +251,25 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
       !isDeveloperAssetUrl(rawBody.avatar_url.trim());
     if (avatarNeedsFreeze && rawBody.avatar_url) {
       try {
-        const ownRef = await db.getOwnRef(auth.userId);
-        if (ownRef.data) {
-          const preStore = packageStore(c);
-          const preBase = platform.getEnv("EXTENSION_ASSETS_PUBLIC_URL");
-          const preImages = (c.env as { PACKAGE_IMAGES?: ImagesBinding })
-            .PACKAGE_IMAGES;
-          if (preStore && preBase && preImages) {
-            const pre = await freezeAvatar({
-              source: rawBody.avatar_url,
-              developerId: ownRef.data.id,
-              store: preStore,
-              images: new CloudflarePackageImages(preImages),
-              publicBase: preBase
-            });
-            if (pre.status === "frozen") {
-              body = { ...body, avatar_url: pre.url };
-              avatarNeedsFreeze = false;
-            } else if (pre.status === "cleared") {
-              body = { ...body, avatar_url: undefined };
-              avatarNeedsFreeze = false;
-            }
-            // `failed` keeps the external URL: upsert proceeds, and the
-            // post-write freeze below retries it with the new row.
+        const deps = avatarFreezeDeps(c, platform);
+        const ownRef = deps ? await db.getOwnRef(auth.userId) : null;
+        if (deps && ownRef?.data) {
+          const pre = await freezeAvatar({
+            source: rawBody.avatar_url,
+            developerId: ownRef.data.id,
+            ...deps
+          });
+          if (pre.status === "frozen") {
+            body = { ...body, avatar_url: pre.url };
+            avatarNeedsFreeze = false;
+          } else if (pre.status === "cleared") {
+            body = { ...body, avatar_url: undefined };
+            avatarNeedsFreeze = false;
           }
+          // `failed` keeps the external URL: upsert proceeds, and the
+          // post-write freeze below retries it with the new row.
+          // Pre-freeze objects orphaned by a rejected upsert are
+          // content-addressed and tiny — acceptable, same as reservations.
         }
       } catch {
         // Best-effort only: fall through to the upsert with the original URL.
@@ -295,32 +321,22 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // no-op instead of mutating someone else's profile.
     if (avatarNeedsFreeze) {
       try {
-        const store = packageStore(c);
-        const publicBase = platform.getEnv("EXTENSION_ASSETS_PUBLIC_URL");
-        const imagesBinding = (c.env as { PACKAGE_IMAGES?: ImagesBinding })
-          .PACKAGE_IMAGES;
-        const ref = await db.getOwnRef(auth.userId);
+        const deps = avatarFreezeDeps(c, platform);
+        const ref = deps ? await db.getOwnRef(auth.userId) : null;
         const stillOwned =
-          ref.data && ref.data.id === data.id ? ref.data : null;
-        if (
-          store &&
-          publicBase &&
-          imagesBinding &&
-          rawBody.avatar_url &&
-          stillOwned
-        ) {
+          ref?.data && ref.data.id === data.id ? ref.data : null;
+        if (deps && rawBody.avatar_url && stillOwned) {
           const outcome = await freezeAvatar({
             source: rawBody.avatar_url,
             developerId: data.id,
-            store,
-            images: new CloudflarePackageImages(imagesBinding),
-            publicBase
+            ...deps
           });
-          if (outcome.status === "frozen") {
+          if (outcome.status === "frozen" || outcome.status === "cleared") {
+            const nextUrl = outcome.status === "frozen" ? outcome.url : null;
             if (
               (await setDeveloperAvatarUrl(extDb, {
                 developerId: data.id,
-                avatarUrl: outcome.url,
+                avatarUrl: nextUrl,
                 expectedCurrent: rawBody.avatar_url,
                 actorUserId: auth.userId,
                 owner: {
@@ -329,23 +345,7 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
                 }
               })) === "written"
             ) {
-              data.avatar_url = outcome.url;
-              revalidateExtensions(c);
-            }
-          } else if (outcome.status === "cleared") {
-            if (
-              (await setDeveloperAvatarUrl(extDb, {
-                developerId: data.id,
-                avatarUrl: null,
-                expectedCurrent: rawBody.avatar_url,
-                actorUserId: auth.userId,
-                owner: {
-                  ownerUserId: auth.userId,
-                  ownershipEpoch: stillOwned.ownershipEpoch
-                }
-              })) === "written"
-            ) {
-              data.avatar_url = undefined;
+              data.avatar_url = nextUrl ?? undefined;
               revalidateExtensions(c);
             }
           }

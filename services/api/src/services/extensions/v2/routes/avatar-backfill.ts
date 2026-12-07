@@ -12,10 +12,6 @@ import {
   listAvatarsForBackfill,
   setDeveloperAvatarUrl
 } from "../avatars/backfill";
-import {
-  isDeveloperAssetUrl,
-  normalizeTrustedAvatarUrl
-} from "../avatars/trust";
 import { classifyAvatarUrl, freezeAvatar } from "../avatars/freeze";
 
 // Temporary moderator-only backfill for avatar self-hosting. Mirrors the
@@ -104,6 +100,16 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
       );
     }
     const images = new CloudflarePackageImages(c.env.PACKAGE_IMAGES);
+    const forbidden = () =>
+      c.json(
+        {
+          error: {
+            message: "Moderator access required",
+            code: "FORBIDDEN"
+          }
+        },
+        403
+      );
 
     let rows: { id: string; identifier: string; avatarUrl: string | null }[];
     let hasMore: boolean;
@@ -149,18 +155,8 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
 
     for (const row of rows) {
       const from = row.avatarUrl;
-      // Trusted GitHub + already-frozen CDN pass through; empties skipped.
-      if (!from) {
-        push(row, from, from, "skipped");
-        continue;
-      }
-      if (isDeveloperAssetUrl(from) || normalizeTrustedAvatarUrl(from)) {
-        push(row, from, from, "skipped");
-        continue;
-      }
-
-      const classification = classifyAvatarUrl(from);
-      if (classification.status === "empty") {
+      // Trusted GitHub, already-frozen CDN, and empties need no work.
+      if (!from || classifyAvatarUrl(from).status !== "failed") {
         push(row, from, from, "skipped");
         continue;
       }
@@ -198,15 +194,7 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
             requireModerator: true
           });
           if (written === "denied") {
-            return c.json(
-              {
-                error: {
-                  message: "Moderator access required",
-                  code: "FORBIDDEN"
-                }
-              },
-              403
-            );
+            return forbidden();
           }
           push(
             row,
@@ -231,15 +219,7 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
             requireModerator: true
           });
           if (written === "denied") {
-            return c.json(
-              {
-                error: {
-                  message: "Moderator access required",
-                  code: "FORBIDDEN"
-                }
-              },
-              403
-            );
+            return forbidden();
           }
           push(row, from, null, written === "written" ? "cleared" : "skipped");
         } catch {
