@@ -28,11 +28,11 @@
   "dependencies": {
     "@fossbilling/extension-packaging": "*",
     "@fossbilling/logging": "*",
-    "@hono/zod-openapi": "1.6.3",
+    "@hono/zod-openapi": "1.6.4",
     "@octokit/auth-app": "8.3.1",
     "@octokit/core": "7.0.8",
     "@octokit/request": "10.0.19",
-    "@scalar/hono-api-reference": "0.12.28",
+    "@scalar/hono-api-reference": "0.12.29",
     "@zeropress/svg-hush": "0.1.1",
     "badge-maker": "6.0.0",
     "better-auth": "^1.7.14",
@@ -43,8 +43,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.0.0-rc.8",
-    "@cloudflare/vitest-plugin": "1.10.2",
+    "@cloudflare/vite-plugin": "2.0.0-rc.9",
+    "@cloudflare/vitest-plugin": "1.10.3",
     "@octokit/graphql": "9.0.6",
     "@types/semver": "7.8.0",
     "@zip.js/zip.js": "2.25.1",

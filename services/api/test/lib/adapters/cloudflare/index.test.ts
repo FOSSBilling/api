@@ -3,7 +3,7 @@ import { createCloudflareBindings } from "../../../../src/lib/adapters/cloudflar
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("uses the service binding for production and HTTP for the named staging Preview", async () => {
+it("uses the service binding for production and HTTP for local development", async () => {
   const bindingFetch = vi.fn(
     async (_request: Request) => new Response(null, { status: 204 })
   );
@@ -15,7 +15,7 @@ it("uses the service binding for production and HTTP for the named staging Previ
     new Request("https://extensions.fossbilling.org/api/revalidate", {
       method: "POST",
       headers: {
-        authorization: "Bearer staging-secret",
+        authorization: "Bearer local-secret",
         "content-type": "application/json"
       },
       body: JSON.stringify({ tags: ["extensions"] })
@@ -27,18 +27,15 @@ it("uses the service binding for production and HTTP for the named staging Previ
   expect(bindingFetch).toHaveBeenCalledOnce();
   expect(httpFetch).not.toHaveBeenCalled();
 
-  const staging = createCloudflareBindings({
-    EXTENSIONS_FRONTEND_URL:
-      "https://staging-extensions.fossbilling.workers.dev"
+  const local = createCloudflareBindings({
+    EXTENSIONS_FRONTEND_URL: "http://localhost:4321"
   } as unknown as CloudflareBindings);
-  await staging.services!.EXTENSIONS_FRONTEND(request());
+  await local.services!.EXTENSIONS_FRONTEND(request());
   expect(httpFetch).toHaveBeenCalledOnce();
   const forwarded = httpFetch.mock.calls[0][0] as Request;
-  expect(forwarded.url).toBe(
-    "https://staging-extensions.fossbilling.workers.dev/api/revalidate"
-  );
+  expect(forwarded.url).toBe("http://localhost:4321/api/revalidate");
   expect(forwarded.method).toBe("POST");
-  expect(forwarded.headers.get("authorization")).toBe("Bearer staging-secret");
+  expect(forwarded.headers.get("authorization")).toBe("Bearer local-secret");
   expect(await forwarded.json()).toEqual({ tags: ["extensions"] });
   expect(bindingFetch).toHaveBeenCalledOnce();
 });
