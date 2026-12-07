@@ -197,13 +197,10 @@ export class DeveloperProfilesDatabase {
     // No row matched: distinguish a revoked actor (deny) from a moved
     // target (stale). A diagnostic-query failure propagates rather than
     // masquerading as a revoked actor.
-    const diagnosed = (await this.db.$client
+    const actor = await this.db.$client
       .prepare("SELECT deleted_at, is_moderator FROM users WHERE id = ?")
       .bind(actorUserId)
-      .all()) as unknown as {
-      results?: { deleted_at: string | null; is_moderator: number | null }[];
-    };
-    const actor = diagnosed.results?.[0];
+      .first<{ deleted_at: string | null; is_moderator: number | null }>();
     if (!actor || actor.deleted_at !== null) return "denied";
     if (requireModerator && actor.is_moderator !== 1) return "denied";
     return "stale";
