@@ -148,7 +148,7 @@ export class DeveloperProfilesDatabase {
   // predicate pins the self-service path to the profile the caller still
   // owns at this instant (ownership can move via an accepted
   // transfer/claim between the upsert and this write). Only "written"
-  // changes the row; callers answer 403 vs. no-op from the other two.
+  // changes the row; the self-service caller treats the other two as a no-op.
   async setAvatarUrl(
     input: {
       developerId: string;

@@ -127,6 +127,69 @@ describe("developer avatar writes", () => {
       })
     ).toBe("denied");
     expect(await avatarUrl("cas-dev")).toBe(FROZEN_AVATAR);
+    // Demoted moderator (active, no longer moderator): denied even with a
+    // matching expected value.
+    await insertUser(db, { id: "plain" });
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: FROZEN_AVATAR,
+        actorUserId: "plain",
+        requireModerator: true
+      })
+    ).toBe("denied");
+    expect(await avatarUrl("cas-dev")).toBe(FROZEN_AVATAR);
+  });
+
+  it("setAvatarUrl owner scope pins the write to the current owner", async () => {
+    const database = new DeveloperProfilesDatabase(getExtensionsDb(db));
+    await insertUser(db, { id: "owner-1" });
+    await insertUser(db, { id: "owner-2" });
+    await insertDeveloper(db, {
+      identifier: "owned-dev",
+      type: "user",
+      name: "Owned",
+      avatar_url: CUSTOM_AVATAR,
+      owner_user_id: "owner-1"
+    });
+    const row = await db
+      .prepare("SELECT id FROM developers WHERE identifier = ?")
+      .bind("owned-dev")
+      .first<{ id: string }>();
+    const developerId = row!.id;
+    // Matching owner and epoch: written.
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: FROZEN_AVATAR,
+        expectedCurrent: CUSTOM_AVATAR,
+        actorUserId: "owner-1",
+        owner: { ownerUserId: "owner-1", ownershipEpoch: 1 }
+      })
+    ).toBe("written");
+    expect(await avatarUrl("owned-dev")).toBe(FROZEN_AVATAR);
+    // Transferred away (or claimed): a concurrent write with the stale
+    // owner/epoch is a no-op, not a mutation of someone else's profile.
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: FROZEN_AVATAR,
+        actorUserId: "owner-1",
+        owner: { ownerUserId: "owner-2", ownershipEpoch: 1 }
+      })
+    ).toBe("stale");
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: FROZEN_AVATAR,
+        actorUserId: "owner-1",
+        owner: { ownerUserId: "owner-1", ownershipEpoch: 2 }
+      })
+    ).toBe("stale");
+    expect(await avatarUrl("owned-dev")).toBe(FROZEN_AVATAR);
   });
 
   it("writeBudgetAvailable mirrors the upsert guards", async () => {
