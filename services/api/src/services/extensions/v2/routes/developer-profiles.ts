@@ -289,14 +289,26 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // failure must never fail the request — the external URL stays until a
     // retry or the backfill picks it up. Untrusted externals swapped here
     // keep the user's intent visible to approval logic in upsertOwn above;
-    // the swap itself is a same-image CDN move via compare-and-set.
+    // the swap itself is a same-image CDN move via compare-and-set. The
+    // owner predicate re-pins the profile to this caller: an accepted
+    // transfer/claim landing between the upsert and this write makes it a
+    // no-op instead of mutating someone else's profile.
     if (avatarNeedsFreeze) {
       try {
         const store = packageStore(c);
         const publicBase = platform.getEnv("EXTENSION_ASSETS_PUBLIC_URL");
         const imagesBinding = (c.env as { PACKAGE_IMAGES?: ImagesBinding })
           .PACKAGE_IMAGES;
-        if (store && publicBase && imagesBinding && rawBody.avatar_url) {
+        const ref = await db.getOwnRef(auth.userId);
+        const stillOwned =
+          ref.data && ref.data.id === data.id ? ref.data : null;
+        if (
+          store &&
+          publicBase &&
+          imagesBinding &&
+          rawBody.avatar_url &&
+          stillOwned
+        ) {
           const outcome = await freezeAvatar({
             source: rawBody.avatar_url,
             developerId: data.id,
@@ -306,26 +318,32 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
           });
           if (outcome.status === "frozen") {
             if (
-              await setDeveloperAvatarUrl(
-                extDb,
-                data.id,
-                outcome.url,
-                rawBody.avatar_url,
-                auth.userId
-              )
+              (await setDeveloperAvatarUrl(extDb, {
+                developerId: data.id,
+                avatarUrl: outcome.url,
+                expectedCurrent: rawBody.avatar_url,
+                actorUserId: auth.userId,
+                owner: {
+                  ownerUserId: auth.userId,
+                  ownershipEpoch: stillOwned.ownershipEpoch
+                }
+              })) === "written"
             ) {
               data.avatar_url = outcome.url;
               revalidateExtensions(c);
             }
           } else if (outcome.status === "cleared") {
             if (
-              await setDeveloperAvatarUrl(
-                extDb,
-                data.id,
-                null,
-                rawBody.avatar_url,
-                auth.userId
-              )
+              (await setDeveloperAvatarUrl(extDb, {
+                developerId: data.id,
+                avatarUrl: null,
+                expectedCurrent: rawBody.avatar_url,
+                actorUserId: auth.userId,
+                owner: {
+                  ownerUserId: auth.userId,
+                  ownershipEpoch: stillOwned.ownershipEpoch
+                }
+              })) === "written"
             ) {
               data.avatar_url = undefined;
               revalidateExtensions(c);

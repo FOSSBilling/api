@@ -310,14 +310,15 @@ describe("freezeAvatar", () => {
 
   it("dry runs prepare sources without creating objects", async () => {
     const png = pngBytes();
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(png, { headers: { "content-type": "image/png" } })
-        )
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(png, { headers: { "content-type": "image/png" } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const prepareMock = vi
+      .fn()
+      .mockResolvedValue([{ format: "png", bytes: png }]);
     const put = vi.fn().mockResolvedValue(undefined);
     const outcome = await freezeAvatar({
       source: "https://talkieon.com/icon-512.png",
@@ -330,12 +331,21 @@ describe("freezeAvatar", () => {
         head: vi.fn()
       } as never,
       images: {
-        prepare: vi.fn().mockResolvedValue([{ format: "png", bytes: png }])
+        prepare: prepareMock
       } as never,
       publicBase: "https://extensions-assets.fossbilling.net",
       dryRun: true
     });
     expect(outcome.status).toBe("frozen");
+    // The would-be CDN URL is still computed so dry-run reports are exact.
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(prepareMock).toHaveBeenCalledOnce();
+    if (outcome.status !== "frozen") throw new Error("expected frozen");
+    expect(outcome.url).toMatch(
+      new RegExp(
+        `^https://extensions-assets\\.fossbilling\\.net/developers/${developerId}/avatars/[0-9a-f]{64}\\.png$`
+      )
+    );
     expect(put).not.toHaveBeenCalled();
   });
 });

@@ -187,15 +187,33 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
           continue;
         }
         try {
-          // Stale freezes (a newer avatar saved concurrently) are no-ops.
-          const written = await setDeveloperAvatarUrl(
-            extDb,
-            row.id,
-            outcome.url,
+          // Stale freezes (a newer avatar saved concurrently) are no-ops
+          // that report `to: null` to match the database; a demoted
+          // moderator aborts the run instead of writing row-by-row.
+          const written = await setDeveloperAvatarUrl(extDb, {
+            developerId: row.id,
+            avatarUrl: outcome.url,
+            expectedCurrent: from,
+            actorUserId: auth.userId,
+            requireModerator: true
+          });
+          if (written === "denied") {
+            return c.json(
+              {
+                error: {
+                  message: "Moderator access required",
+                  code: "FORBIDDEN"
+                }
+              },
+              403
+            );
+          }
+          push(
+            row,
             from,
-            auth.userId
+            written === "written" ? outcome.url : null,
+            written === "written" ? "migrated" : "skipped"
           );
-          push(row, from, outcome.url, written ? "migrated" : "skipped");
         } catch {
           push(row, from, null, "failed");
         }
@@ -205,14 +223,25 @@ export function registerAvatarBackfillRoutes(app: ExtensionsV2App): void {
           continue;
         }
         try {
-          const written = await setDeveloperAvatarUrl(
-            extDb,
-            row.id,
-            null,
-            from,
-            auth.userId
-          );
-          push(row, from, null, written ? "cleared" : "skipped");
+          const written = await setDeveloperAvatarUrl(extDb, {
+            developerId: row.id,
+            avatarUrl: null,
+            expectedCurrent: from,
+            actorUserId: auth.userId,
+            requireModerator: true
+          });
+          if (written === "denied") {
+            return c.json(
+              {
+                error: {
+                  message: "Moderator access required",
+                  code: "FORBIDDEN"
+                }
+              },
+              403
+            );
+          }
+          push(row, from, null, written === "written" ? "cleared" : "skipped");
         } catch {
           push(row, from, null, "failed");
         }

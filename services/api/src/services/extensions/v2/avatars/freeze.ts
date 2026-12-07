@@ -95,12 +95,15 @@ function validateFetchUrl(href: string): URL | null {
 async function fetchAvatarBytes(url: string): Promise<Uint8Array | null> {
   let current = validateFetchUrl(url);
   if (!current) return null;
+  // One budget for the whole fetch: per-hop timeouts would let a redirect
+  // chain take up to (hops + 1) x the limit.
+  const timeout = AbortSignal.timeout(AVATAR_FETCH_TIMEOUT_MS);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     let response: Response;
     try {
       response = await fetch(current.href, {
         redirect: "manual",
-        signal: AbortSignal.timeout(AVATAR_FETCH_TIMEOUT_MS)
+        signal: timeout
       });
     } catch (error) {
       // Timeout/abort/network: transient, safe to retry.
