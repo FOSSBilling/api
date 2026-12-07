@@ -122,16 +122,27 @@ describe("freezeAvatar", () => {
   });
 
   it("freezes sanitized SVGs as .svg (parity with extension icons)", async () => {
-    const svgBytes = new TextEncoder().encode("<svg></svg>");
+    // prepareSvg (svg-hush) is the sanitizer: prove the stored bytes are its
+    // output, not the fetched input, with a malicious input SVG.
+    const maliciousSvg = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    );
+    const sanitizedSvg = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+    );
+    expect(maliciousSvg).not.toEqual(sanitizedSvg);
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(svgBytes, {
+        new Response(maliciousSvg, {
           headers: { "content-type": "image/svg+xml" }
         })
       )
     );
     const put = vi.fn().mockResolvedValue(undefined);
+    const prepare = vi
+      .fn()
+      .mockResolvedValue([{ format: "svg", bytes: sanitizedSvg }]);
     const outcome = await freezeAvatar({
       source: "https://www.webboomers.in/assets/logo/Web-Boomers.svg",
       developerId,
@@ -143,13 +154,16 @@ describe("freezeAvatar", () => {
         head: vi.fn()
       } as never,
       images: {
-        prepare: vi.fn().mockResolvedValue([{ format: "svg", bytes: svgBytes }])
+        prepare
       } as never,
       publicBase: "https://extensions-assets.fossbilling.net"
     });
     expect(outcome.status).toBe("frozen");
     if (outcome.status !== "frozen") throw new Error("expected frozen");
     expect(outcome.url).toMatch(/\.svg$/);
+    // The stored object is the sanitizer's output, not the fetched bytes.
+    expect(put).toHaveBeenCalledOnce();
+    expect(put.mock.calls[0]?.[1]).toBe(sanitizedSvg);
     expect(String(put.mock.calls[0]?.[0])).toMatch(
       new RegExp(`^developers/${developerId}/avatars/[0-9a-f]{64}\\.svg$`)
     );
