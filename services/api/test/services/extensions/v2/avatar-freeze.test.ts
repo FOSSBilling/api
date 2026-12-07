@@ -44,6 +44,8 @@ describe("avatar trust table", () => {
 
   it("recognizes frozen CDN avatars", () => {
     expect(isDeveloperAssetUrl(CDN)).toBe(true);
+    expect(isDeveloperAssetUrl(CDN.replace(".png", ".avif"))).toBe(true);
+    expect(isDeveloperAssetUrl(CDN.replace(".png", ".svg"))).toBe(true);
     expect(isDeveloperAssetUrl(`${CDN}?v=4`)).toBe(false);
   });
 });
@@ -103,23 +105,38 @@ describe("freezeAvatar", () => {
     );
   });
 
-  it("clears SVG sources to the glyph", async () => {
+  it("freezes sanitized SVGs as .svg (parity with extension icons)", async () => {
+    const svgBytes = new TextEncoder().encode("<svg></svg>");
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(new Uint8Array([1, 2, 3]), {
+        new Response(svgBytes, {
           headers: { "content-type": "image/svg+xml" }
         })
       )
     );
+    const put = vi.fn().mockResolvedValue(undefined);
     const outcome = await freezeAvatar({
       source: "https://www.webboomers.in/assets/logo/Web-Boomers.svg",
       developerId,
-      store: { put: vi.fn() } as never,
-      images: { prepare: vi.fn() } as never,
+      store: {
+        put,
+        get: vi.fn(),
+        delete: vi.fn(),
+        authorizeUpload: vi.fn(),
+        head: vi.fn()
+      } as never,
+      images: {
+        prepare: vi.fn().mockResolvedValue([{ format: "svg", bytes: svgBytes }])
+      } as never,
       publicBase: "https://extensions-assets.fossbilling.net"
     });
-    expect(outcome).toEqual({ status: "cleared" });
+    expect(outcome.status).toBe("frozen");
+    if (outcome.status !== "frozen") throw new Error("expected frozen");
+    expect(outcome.url).toMatch(/\.svg$/);
+    expect(String(put.mock.calls[0]?.[0])).toMatch(
+      new RegExp(`^developers/${developerId}/avatars/[0-9a-f]{64}\\.svg$`)
+    );
   });
 
   it("clears unreachable sources and fails transient processing", async () => {

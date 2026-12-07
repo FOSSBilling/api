@@ -47,10 +47,16 @@ async function fetchAvatarBytes(url: string): Promise<Uint8Array | null> {
   const contentType =
     response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ??
     "";
-  // SVGs freeze as glyph (cleared) — never proxy or store them.
-  if (contentType === "image/svg+xml" || contentType === "text/html")
+  // SVGs pass through to the sanitizer (prepareSvg via svg-hush, same as
+  // extension icons) — <img>-rendered SVGs don't execute script. Non-images
+  // clear to the glyph.
+  if (contentType === "text/html") return null;
+  if (
+    !contentType.startsWith("image/") &&
+    !contentType.startsWith("text/xml") &&
+    contentType !== "application/xml"
+  )
     return null;
-  if (!contentType.startsWith("image/")) return null;
   try {
     const bytes = await boundedBytes(response.body, MAX_AVATAR_BYTES);
     return bytes.length ? bytes : null;
@@ -59,10 +65,11 @@ async function fetchAvatarBytes(url: string): Promise<Uint8Array | null> {
   }
 }
 
-// Fetch an untrusted avatar, prepare 256px AVIF+PNG via the Images binding,
-// and store under developers/<developerId>/avatars/<sha>.png. Returns the
-// frozen png URL, cleared when the source is unusable (glyph), or failed
-// when processing is temporarily unavailable (retryable).
+// Fetch an untrusted avatar, prepare via the Images binding (raster sources
+// become 256px AVIF+PNG, SVGs are sanitized via svg-hush like extension
+// icons), and store under developers/<developerId>/avatars/<sha>.<ext>.
+// Returns the frozen URL, cleared when the source is unusable (glyph), or
+// failed when processing is temporarily unavailable (retryable).
 export async function freezeAvatar(input: {
   source: string;
   developerId: string;
@@ -102,6 +109,19 @@ export async function freezeAvatar(input: {
   }
   const png = variants.find((variant) => variant.format === "png");
   const avif = variants.find((variant) => variant.format === "avif");
+  const svg = variants.find((variant) => variant.format === "svg");
+  // Sanitized SVGs store as-is (parity with extension icons); rasters
+  // prefer PNG with an AVIF sibling.
+  if (svg && !png) {
+    const checksum = await sha256(svg.bytes);
+    const key = `developers/${developerId}/avatars/${checksum}.svg`;
+    try {
+      await store.put(key, svg.bytes, checksum);
+    } catch {
+      return { status: "failed", reason: "asset-store-unavailable" };
+    }
+    return { status: "frozen", url: publicAssetUrl(publicBase, key) };
+  }
   if (!png) return { status: "cleared" };
 
   const checksum = await sha256(png.bytes);
