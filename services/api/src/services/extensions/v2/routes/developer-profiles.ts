@@ -42,7 +42,6 @@ import {
   normalizeTrustedAvatarUrl
 } from "../avatars/trust";
 import { freezeAvatar } from "../avatars/freeze";
-import { setDeveloperAvatarUrl } from "../avatars/backfill";
 import { UsersDatabase } from "../db/users";
 import { ExtensionsV2App } from "./app";
 import type { PackageUploadStore } from "@fossbilling/extension-packaging/store";
@@ -228,8 +227,9 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     const auth = getAuth(c);
     const rawBody = c.req.valid("json");
     const platform = getPlatform(c);
-    const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
-    const db = new DeveloperProfilesDatabase(extDb);
+    const db = new DeveloperProfilesDatabase(
+      getExtensionsDb(c.env.DB_EXTENSIONS)
+    );
     // Trusted provider avatars normalize before the write so the stored URL
     // is canonical (s=128).
     const trustedNormalized = rawBody.avatar_url
@@ -338,7 +338,7 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
           if (outcome.status === "frozen" || outcome.status === "cleared") {
             const nextUrl = outcome.status === "frozen" ? outcome.url : null;
             if (
-              (await setDeveloperAvatarUrl(extDb, {
+              (await db.setAvatarUrl({
                 developerId: data.id,
                 avatarUrl: nextUrl,
                 expectedCurrent: rawBody.avatar_url,

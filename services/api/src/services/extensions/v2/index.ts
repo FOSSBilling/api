@@ -13,7 +13,6 @@ import { registerBadgeRoutes } from "./routes/badges";
 import { registerPublicExtensionsRoutes } from "./routes/public-extensions";
 import { registerOwnerExtensionsRoutes } from "./routes/owner-extensions";
 import { registerDeveloperProfileRoutes } from "./routes/developer-profiles";
-import { registerAvatarBackfillRoutes } from "./routes/avatar-backfill";
 import { registerOwnershipRoutes } from "./routes/ownership";
 import { registerModerationRoutes } from "./routes/moderation";
 import { registerM2mRoutes } from "./routes/m2m";
@@ -82,7 +81,6 @@ registerM2mRoutes(extensionsV2);
 registerRevisionRoutes(extensionsV2);
 registerPackageRoutes(extensionsV2);
 registerDeveloperProfileRoutes(extensionsV2);
-registerAvatarBackfillRoutes(extensionsV2);
 
 // The document is deterministic once every route is registered, so build
 // it once per isolate on the first /docs request.
