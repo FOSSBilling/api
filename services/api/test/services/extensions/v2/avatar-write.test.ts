@@ -4,14 +4,12 @@ import {
   setupExtensionsV2Tests,
   db,
   authHeaders,
-  post,
   put,
   sampleDeveloper
 } from "./harness";
 import { insertUser, insertDeveloper } from "./db-fixtures";
 import { getExtensionsDb } from "../../../../src/lib/db";
 import { DeveloperProfilesDatabase } from "../../../../src/services/extensions/v2/db/developer-profiles";
-import { setDeveloperAvatarUrl } from "../../../../src/services/extensions/v2/avatars/backfill";
 
 // Hoisted so no suite can make a real network call.
 vi.mock("../../../../src/lib/github-app", async () =>
@@ -23,20 +21,12 @@ vi.mock("@octokit/request", async () =>
 
 setupExtensionsV2Tests();
 
-const png = Uint8Array.from(
-  atob(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNQTvnfAAAEOwIHOVGdNAAAAABJRU5ErkJggg=="
-  ),
-  (c) => c.charCodeAt(0)
-);
-
-const GITHUB_AVATAR = "https://avatars.githubusercontent.com/u/9754650?v=4";
 const CUSTOM_AVATAR = "https://talkieon.com/icon-512.png";
 const FROZEN_AVATAR =
   "https://extensions-assets.fossbilling.net/developers/019a0000-0000-7000-8000-000000000001/avatars/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png";
 
-// Fake S3 for asset puts + canned avatar bytes for source fetches. Mirrors
-// packages.test.ts's mockB2, extended so untrusted avatar hosts resolve.
+// Canned avatar bytes for source fetches. The freeze path is never expected
+// to write here (budget gate / CAS), so S3 answers 200 to PUTs blindly.
 function mockAvatarFetch() {
   Object.assign(env, {
     ENVIRONMENT: "local",
@@ -60,10 +50,15 @@ function mockAvatarFetch() {
       if (request.method !== "PUT") return new Response(null, { status: 405 });
       return new Response(null, { status: 200 });
     }
-    return new Response(png, {
-      status: 200,
-      headers: { "content-type": "image/png" }
-    });
+    return new Response(
+      Uint8Array.from(
+        atob(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNQTvnfAAAEOwIHOVGdNAAAAABJRU5ErkJggg=="
+        ),
+        (c) => c.charCodeAt(0)
+      ),
+      { status: 200, headers: { "content-type": "image/png" } }
+    );
   });
   vi.stubGlobal("fetch", fetchMock);
   return { fetchMock };
@@ -79,142 +74,9 @@ async function avatarUrl(identifier: string): Promise<string | null> {
   return row?.avatarUrl ?? null;
 }
 
-describe("POST /moderation/avatars/backfill", () => {
-  it("requires moderator access", async () => {
-    mockAvatarFetch();
-    const headers = await authHeaders("plain-user");
-    const response = await post(
-      "/extensions/v2/moderation/avatars/backfill",
-      headers,
-      {
-        dry_run: true
-      }
-    );
-    expect(response.status).toBe(403);
-  });
-
-  it("dry-runs without writing: migrates customs, skips trusted and frozen", async () => {
-    mockAvatarFetch();
-    await insertUser(db, { id: "mod-1", is_moderator: 1 });
-    const headers = await authHeaders("mod-1");
-    await insertDeveloper(db, {
-      identifier: "trusted-dev",
-      type: "user",
-      name: "Trusted",
-      avatar_url: GITHUB_AVATAR
-    });
-    await insertDeveloper(db, {
-      identifier: "custom-dev",
-      type: "user",
-      name: "Custom",
-      avatar_url: CUSTOM_AVATAR
-    });
-    await insertDeveloper(db, {
-      identifier: "frozen-dev",
-      type: "user",
-      name: "Frozen",
-      avatar_url: FROZEN_AVATAR
-    });
-
-    const response = await post(
-      "/extensions/v2/moderation/avatars/backfill",
-      headers,
-      { dry_run: true }
-    );
-    expect(response.status).toBe(200);
-    const { result } = (await response.json()) as {
-      result: {
-        processed: number;
-        migrated: number;
-        cleared: number;
-        skipped: number;
-        failed: number;
-        next_cursor: string | null;
-      };
-    };
-    expect(result.processed).toBe(3);
-    expect(result.migrated).toBe(1);
-    expect(result.cleared).toBe(0);
-    expect(result.skipped).toBe(2);
-    expect(result.failed).toBe(0);
-    expect(result.next_cursor).toBeNull();
-    // Dry run reports the would-be URL but stores nothing.
-    expect(await avatarUrl("custom-dev")).toBe(CUSTOM_AVATAR);
-  });
-
-  it("freezes customs live and skips them on re-run", async () => {
-    mockAvatarFetch();
-    await insertUser(db, { id: "mod-1", is_moderator: 1 });
-    const headers = await authHeaders("mod-1");
-    await insertDeveloper(db, {
-      identifier: "custom-dev",
-      type: "user",
-      name: "Custom",
-      avatar_url: CUSTOM_AVATAR
-    });
-
-    const live = await post(
-      "/extensions/v2/moderation/avatars/backfill",
-      headers,
-      { dry_run: false }
-    );
-    expect(live.status).toBe(200);
-    const liveResult = ((await live.json()) as { result: { migrated: number } })
-      .result;
-    expect(liveResult.migrated).toBe(1);
-    const stored = await avatarUrl("custom-dev");
-    expect(stored).toMatch(
-      /^https:\/\/extensions-assets\.fossbilling\.net\/developers\/[0-9a-f-]+\/avatars\/[0-9a-f]{64}\.png$/
-    );
-
-    const rerun = await post(
-      "/extensions/v2/moderation/avatars/backfill",
-      headers,
-      { dry_run: false }
-    );
-    const rerunResult = (await rerun.json()) as {
-      result: { processed: number; migrated: number; skipped: number };
-    };
-    expect(rerunResult.result.migrated).toBe(0);
-    expect(rerunResult.result.skipped).toBe(rerunResult.result.processed);
-  });
-
-  it("pages with limit+1 so next_cursor is null on the last page", async () => {
-    mockAvatarFetch();
-    await insertUser(db, { id: "mod-1", is_moderator: 1 });
-    const headers = await authHeaders("mod-1");
-    for (const identifier of ["page-a", "page-b", "page-c"]) {
-      await insertDeveloper(db, {
-        identifier,
-        type: "user",
-        name: identifier,
-        avatar_url: CUSTOM_AVATAR
-      });
-    }
-    const first = await post(
-      "/extensions/v2/moderation/avatars/backfill",
-      headers,
-      { dry_run: true, limit: 2 }
-    );
-    const firstResult = (await first.json()) as {
-      result: { processed: number; next_cursor: string | null };
-    };
-    expect(firstResult.result.processed).toBe(2);
-    expect(firstResult.result.next_cursor).not.toBeNull();
-    const second = await post(
-      "/extensions/v2/moderation/avatars/backfill",
-      headers,
-      { dry_run: true, limit: 2, cursor: firstResult.result.next_cursor }
-    );
-    const secondResult = (await second.json()) as {
-      result: { processed: number; next_cursor: string | null };
-    };
-    expect(secondResult.result.processed).toBe(1);
-    expect(secondResult.result.next_cursor).toBeNull();
-  });
-
-  it("setDeveloperAvatarUrl: stale expected value is a no-op, revoked actor is denied", async () => {
-    const extDb = getExtensionsDb(db);
+describe("developer avatar writes", () => {
+  it("setAvatarUrl writes on a match, no-ops on stale, denies revoked actors", async () => {
+    const database = new DeveloperProfilesDatabase(getExtensionsDb(db));
     await insertUser(db, { id: "mod-1", is_moderator: 1 });
     await insertDeveloper(db, {
       identifier: "cas-dev",
@@ -227,17 +89,28 @@ describe("POST /moderation/avatars/backfill", () => {
       .bind("cas-dev")
       .first<{ id: string }>();
     const developerId = row!.id;
-    // Wrong expected value: someone else saved first.
+    // Matching expected value: written.
     expect(
-      await setDeveloperAvatarUrl(extDb, {
+      await database.setAvatarUrl({
         developerId,
         avatarUrl: FROZEN_AVATAR,
-        expectedCurrent: "https://other.example/avatar.png",
+        expectedCurrent: CUSTOM_AVATAR,
+        actorUserId: "mod-1",
+        requireModerator: true
+      })
+    ).toBe("written");
+    expect(await avatarUrl("cas-dev")).toBe(FROZEN_AVATAR);
+    // Wrong expected value: someone else saved first.
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: CUSTOM_AVATAR,
         actorUserId: "mod-1",
         requireModerator: true
       })
     ).toBe("stale");
-    expect(await avatarUrl("cas-dev")).toBe(CUSTOM_AVATAR);
+    expect(await avatarUrl("cas-dev")).toBe(FROZEN_AVATAR);
     // Deactivated actor: denied even with a matching expected value.
     await insertUser(db, { id: "ghost" });
     await db
@@ -245,15 +118,78 @@ describe("POST /moderation/avatars/backfill", () => {
       .bind("ghost")
       .run();
     expect(
-      await setDeveloperAvatarUrl(extDb, {
+      await database.setAvatarUrl({
         developerId,
-        avatarUrl: FROZEN_AVATAR,
-        expectedCurrent: CUSTOM_AVATAR,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: FROZEN_AVATAR,
         actorUserId: "ghost",
         requireModerator: true
       })
     ).toBe("denied");
-    expect(await avatarUrl("cas-dev")).toBe(CUSTOM_AVATAR);
+    expect(await avatarUrl("cas-dev")).toBe(FROZEN_AVATAR);
+    // Demoted moderator (active, no longer moderator): denied even with a
+    // matching expected value.
+    await insertUser(db, { id: "plain" });
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: FROZEN_AVATAR,
+        actorUserId: "plain",
+        requireModerator: true
+      })
+    ).toBe("denied");
+    expect(await avatarUrl("cas-dev")).toBe(FROZEN_AVATAR);
+  });
+
+  it("setAvatarUrl owner scope pins the write to the current owner", async () => {
+    const database = new DeveloperProfilesDatabase(getExtensionsDb(db));
+    await insertUser(db, { id: "owner-1" });
+    await insertUser(db, { id: "owner-2" });
+    await insertDeveloper(db, {
+      identifier: "owned-dev",
+      type: "user",
+      name: "Owned",
+      avatar_url: CUSTOM_AVATAR,
+      owner_user_id: "owner-1"
+    });
+    const row = await db
+      .prepare("SELECT id FROM developers WHERE identifier = ?")
+      .bind("owned-dev")
+      .first<{ id: string }>();
+    const developerId = row!.id;
+    // Matching owner and epoch: written.
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: FROZEN_AVATAR,
+        expectedCurrent: CUSTOM_AVATAR,
+        actorUserId: "owner-1",
+        owner: { ownerUserId: "owner-1", ownershipEpoch: 1 }
+      })
+    ).toBe("written");
+    expect(await avatarUrl("owned-dev")).toBe(FROZEN_AVATAR);
+    // Transferred away (or claimed): a concurrent write with the stale
+    // owner/epoch is a no-op, not a mutation of someone else's profile.
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: FROZEN_AVATAR,
+        actorUserId: "owner-1",
+        owner: { ownerUserId: "owner-2", ownershipEpoch: 1 }
+      })
+    ).toBe("stale");
+    expect(
+      await database.setAvatarUrl({
+        developerId,
+        avatarUrl: CUSTOM_AVATAR,
+        expectedCurrent: FROZEN_AVATAR,
+        actorUserId: "owner-1",
+        owner: { ownerUserId: "owner-1", ownershipEpoch: 2 }
+      })
+    ).toBe("stale");
+    expect(await avatarUrl("owned-dev")).toBe(FROZEN_AVATAR);
   });
 
   it("writeBudgetAvailable mirrors the upsert guards", async () => {

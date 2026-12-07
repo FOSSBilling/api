@@ -137,6 +137,75 @@ export class DeveloperProfilesDatabase {
     }
   }
 
+  // Direct avatar-URL swap that preserves approval state: freezing swaps the
+  // same image from external to CDN, so it must not invalidate manual
+  // approval the way a user-chosen avatar change does in upsertOwn.
+  //
+  // Compare-and-set on the expected current value keeps a stale freeze (one
+  // that finishes after a newer avatar save) a no-op, and the actor
+  // predicate keeps a write from landing after the caller's account was
+  // deactivated — or, on the moderator path, after a demotion. The owner
+  // predicate pins the self-service path to the profile the caller still
+  // owns at this instant (ownership can move via an accepted
+  // transfer/claim between the upsert and this write). Only "written"
+  // changes the row; the self-service caller treats the other two as a no-op.
+  async setAvatarUrl(
+    input: {
+      developerId: string;
+      avatarUrl: string | null;
+      expectedCurrent: string | null;
+      actorUserId: string;
+    } & (
+      | { requireModerator: true; owner?: never }
+      | {
+          requireModerator?: false;
+          owner: { ownerUserId: string; ownershipEpoch: number };
+        }
+    )
+  ): Promise<"written" | "stale" | "denied"> {
+    const {
+      developerId,
+      avatarUrl,
+      expectedCurrent,
+      actorUserId,
+      requireModerator,
+      owner
+    } = input;
+    const predicates = [
+      "id = ?",
+      "avatar_url IS ?",
+      `EXISTS (SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL${requireModerator ? " AND is_moderator = 1" : ""})`
+    ];
+    const params: unknown[] = [
+      avatarUrl,
+      developerId,
+      expectedCurrent,
+      actorUserId
+    ];
+    if (owner) {
+      predicates.push("owner_user_id = ?", "ownership_epoch = ?");
+      params.push(owner.ownerUserId, owner.ownershipEpoch);
+    }
+    const result = await this.db.$client
+      .prepare(
+        `UPDATE developers SET avatar_url = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE ${predicates.join(" AND ")}`
+      )
+      .bind(...params)
+      .run();
+    if (result.meta?.changes) return "written";
+    // No row matched: distinguish a revoked actor (deny) from a moved
+    // target (stale). A diagnostic-query failure propagates rather than
+    // masquerading as a revoked actor.
+    const actor = await this.db.$client
+      .prepare("SELECT deleted_at, is_moderator FROM users WHERE id = ?")
+      .bind(actorUserId)
+      .first<{ deleted_at: string | null; is_moderator: number | null }>();
+    if (!actor || actor.deleted_at !== null) return "denied";
+    if (requireModerator && actor.is_moderator !== 1) return "denied";
+    return "stale";
+  }
+
   async getOwn(
     userId: string
   ): Promise<
