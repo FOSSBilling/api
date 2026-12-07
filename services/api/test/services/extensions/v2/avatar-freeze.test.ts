@@ -78,13 +78,13 @@ describe("avatar trust table", () => {
 
   it("scopes frozen keys to the profile they were frozen for", () => {
     const ownId = "019a0000-0000-7000-8000-000000000001";
+    const foreign =
+      "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e/avatars/abc.png";
+    // Guard the fixture itself: a malformed UUID would only exercise the
+    // invalid-input path and pass even if ownership checks were broken.
+    expect(isDeveloperAssetUrl(foreign)).toBe(true);
     expect(isOwnDeveloperAssetUrl(CDN, ownId)).toBe(true);
-    expect(
-      isOwnDeveloperAssetUrl(
-        "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e3/avatars/abc.png",
-        ownId
-      )
-    ).toBe(false);
+    expect(isOwnDeveloperAssetUrl(foreign, ownId)).toBe(false);
     expect(isOwnDeveloperAssetUrl(`${GITHUB}?v=4`, ownId)).toBe(false);
     expect(isOwnDeveloperAssetUrl("not a url", ownId)).toBe(false);
   });
@@ -93,7 +93,7 @@ describe("avatar trust table", () => {
 describe("needsAvatarFreeze", () => {
   const ownId = "019a0000-0000-7000-8000-000000000001";
   const foreign =
-    "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e3/avatars/abc.png";
+    "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e/avatars/abc.png";
 
   it("passes trusted and own-prefix CDN avatars, freezes the rest", () => {
     expect(needsAvatarFreeze(`${GITHUB}?v=4`, ownId)).toBe(false);

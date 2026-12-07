@@ -111,9 +111,7 @@ export class DeveloperProfilesDatabase {
   // getOwn() is the full profile projection and deliberately does not expose
   // ownership_epoch, which is an internal concurrency token rather than part
   // of the public contract.
-  async getOwnRef(
-    userId: string
-  ): Promise<
+  async getOwnRef(userId: string): Promise<
     DatabaseResult<{
       id: string;
       ownershipEpoch: number;
