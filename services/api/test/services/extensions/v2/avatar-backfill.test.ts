@@ -324,13 +324,19 @@ describe("POST /moderation/avatars/backfill", () => {
       avatar_url: CUSTOM_AVATAR
     });
     expect(rejected.status).toBe(429);
-    // Gated pre-freeze: the external host was never fetched.
+    // Gated pre-freeze: the external host was never fetched (exact
+    // hostname match, not a substring, per CodeQL sanitization rules).
     expect(
-      fetchMock.mock.calls.some(([input]) =>
-        String(
-          typeof input === "string" ? input : (input as Request).url
-        ).includes("talkieon.com")
-      )
+      fetchMock.mock.calls.some(([input]) => {
+        try {
+          return (
+            new URL(typeof input === "string" ? input : (input as Request).url)
+              .hostname === "talkieon.com"
+          );
+        } catch {
+          return false;
+        }
+      })
     ).toBe(false);
     expect(await avatarUrl("throttled-dev")).toBeNull();
   });
