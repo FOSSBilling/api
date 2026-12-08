@@ -1245,11 +1245,24 @@ describe("stored directory packages", () => {
 
   const iconSource = (format: "svg" | "png" = "svg") =>
     zip(undefined, manifest(), format);
+  it.each(["?", "#"])(
+    "keeps the package icon endpoint when the public asset base ends with %s",
+    async (delimiter) => {
+      const artifact = await built(manifest(), await iconSource());
+      const revision = await submitted(artifact);
+      env.EXTENSION_ASSETS_PUBLIC_URL += delimiter;
+      expect((await approve(revision)).status).toBe(200);
+      expect((await getExtension(db, "package-demo"))?.icon_url).toBe(
+        `${env.EXTENSION_PACKAGES_BASE_URL}/packages/${artifact.id}/icon`
+      );
+    }
+  );
   it("stores pending icons using the permanent draft UUID and publishes local asset URLs in development", async () => {
+    const assetBase =
+      "http://127.0.0.1:8787/cdn-cgi/local/r2/public/extension-assets-local";
     Object.assign(env, {
       ENVIRONMENT: "development",
-      EXTENSION_ASSETS_PUBLIC_URL:
-        "http://127.0.0.1:8787/cdn-cgi/local/r2/public/extension-assets-local"
+      EXTENSION_ASSETS_PUBLIC_URL: `${assetBase}///`
     });
     const artifact = await built(manifest(), await iconSource());
     const draft = (await getExtension(db, "package-demo"))!;
@@ -1297,9 +1310,7 @@ describe("stored directory packages", () => {
     expect((await approve(pending)).status).toBe(200);
     const published = (await getExtension(db, "package-demo"))!;
     expect(published.id).toBe(draft.id);
-    expect(published.icon_url).toBe(
-      `${env.EXTENSION_ASSETS_PUBLIC_URL}/${objectKey}`
-    );
+    expect(published.icon_url).toBe(`${assetBase}/${objectKey}`);
     expect(b2.calls).toHaveLength(callsBeforeApproval);
     const update = await put(
       `${root}/extensions/package-demo`,

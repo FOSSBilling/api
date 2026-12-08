@@ -15,12 +15,11 @@ export function publicPackageAssetBase(c: Context): string | null {
       !isLocalDevelopmentUrl(base, platform.getEnv("ENVIRONMENT"))) ||
     base.username ||
     base.password ||
-    base.search ||
-    base.hash
+    /[?#]/.test(base.href)
   ) {
     return null;
   }
-  return base.href.replace(/\/$/, "");
+  return base.href.replace(/\/+$/, "");
 }
 
 export function packageStore(c: Context, signal?: AbortSignal) {
