@@ -126,8 +126,29 @@ export async function validatePackageContent(
   return null;
 }
 
-export function packageIconUrl(content: ExtensionContent): string | null {
-  return latestRelease(content.releases)?.artifact_id
+export function packageIconProjection(
+  content: ExtensionContent,
+  publicAssetBase: string | null
+) {
+  const artifactId = latestRelease(content.releases)?.artifact_id;
+  const fallback = artifactId
     ? content.download_url.replace(/\/download$/, "/icon")
     : null;
+  if (!artifactId || !publicAssetBase) return { sql: "?", params: [fallback] };
+
+  // The publication trigger marks new artifacts public after this UPDATE.
+  // Match the same extension and developer as the trigger.
+  return {
+    sql: `COALESCE((
+              SELECT ? || '/' || COALESCE(i.svg_object_id, i.png_object_id)
+              FROM package_artifacts a
+              JOIN package_sources s ON s.id = a.source_id
+              JOIN package_icons i ON i.source_id = s.id
+              JOIN developers d ON d.profile_generation = s.profile_generation
+              WHERE a.id = ? AND s.extension_identifier = lower(extensions.identifier)
+                AND d.id = extensions.developer_id
+                AND extensions.delisted_at IS NULL
+            ), ?)`,
+    params: [publicAssetBase, artifactId, fallback]
+  };
 }
