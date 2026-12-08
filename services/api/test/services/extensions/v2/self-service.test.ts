@@ -5,6 +5,7 @@ vi.mock("../../../../src/services/extensions/v2/revalidate", () => ({
   revalidateExtensions: vi.fn()
 }));
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   db,
   authHeaders,
@@ -61,7 +62,7 @@ describe("self-service publishing and atomic publication preconditions", () => {
     const before = await getExtension(db, "new-ext");
     const response = await put(
       "/extensions/v2/extensions/new-ext",
-      owner,
+      await publicationHeaders("new-ext", owner),
       sampleContent({ name: "Updated" })
     );
     expect(response.status).toBe(200);
@@ -116,8 +117,9 @@ describe("self-service publishing and atomic publication preconditions", () => {
   it("requires a strong token and rejects missing or malformed preconditions without a write", async () => {
     await seedOwnedExtension();
     const owner = await authHeaders("owner-1");
+    expect((await put(path, owner, sampleContent())).status).toBe(428);
     expect(
-      (await put(path, { ...owner, "If-Match": "" }, sampleContent())).status
+      (await put(path + "/revisions/proposal", owner, sampleContent())).status
     ).toBe(428);
     for (const value of ["*", "none", 'W/"none"', '"none", "another"'])
       expect(
@@ -130,7 +132,7 @@ describe("self-service publishing and atomic publication preconditions", () => {
     await seedOwnedExtension();
     const first = await put(
       path,
-      await authHeaders("owner-1"),
+      await publicationHeaders("existing-ext", await authHeaders("owner-1")),
       sampleContent()
     );
     expect(first.status).toBe(200);
@@ -155,7 +157,10 @@ describe("self-service publishing and atomic publication preconditions", () => {
       (
         await put(
           path + "/revisions/proposal",
-          await authHeaders("owner-1"),
+          await publicationHeaders(
+            "existing-ext",
+            await authHeaders("owner-1")
+          ),
           sampleContent()
         )
       ).status
@@ -173,7 +178,10 @@ describe("self-service publishing and atomic publication preconditions", () => {
       (
         await put(
           path,
-          await authHeaders("owner-1"),
+          await publicationHeaders(
+            "existing-ext",
+            await authHeaders("owner-1")
+          ),
           sampleContent({ name: "Fixed" })
         )
       ).status
@@ -190,9 +198,7 @@ describe("self-service publishing and atomic publication preconditions", () => {
     const moderator = await authHeaders("mod");
     const correction = path + "/moderator-correct";
     const content = { ...sampleContent(), correction_note: "Fix description" };
-    expect(
-      (await post(correction, { ...moderator, "If-Match": "" }, content)).status
-    ).toBe(428);
+    expect((await post(correction, moderator, content)).status).toBe(428);
     expect(
       (await post(correction, { ...moderator, "If-Match": "*" }, content))
         .status
@@ -201,7 +207,10 @@ describe("self-service publishing and atomic publication preconditions", () => {
       (
         await put(
           path,
-          await authHeaders("owner-1"),
+          await publicationHeaders(
+            "existing-ext",
+            await authHeaders("owner-1")
+          ),
           sampleContent({ name: "Concurrent release" })
         )
       ).status
@@ -214,7 +223,15 @@ describe("self-service publishing and atomic publication preconditions", () => {
     expect((await getExtension(db, "existing-ext"))!.name).toBe(
       "Concurrent release"
     );
-    expect((await post(correction, moderator, content)).status).toBe(200);
+    expect(
+      (
+        await post(
+          correction,
+          await publicationHeaders("existing-ext", moderator),
+          content
+        )
+      ).status
+    ).toBe(200);
     expect(
       (await listRevisions(db)).find(
         (r) => r.publication_method === "moderator_correction"
@@ -230,7 +247,15 @@ describe("self-service publishing and atomic publication preconditions", () => {
     expect(revalidateExtensions).not.toHaveBeenCalled();
     await seedOwnedExtension();
     const owner = await authHeaders("owner-1");
-    expect((await put(path, owner, sampleContent())).status).toBe(200);
+    expect(
+      (
+        await put(
+          path,
+          await publicationHeaders("existing-ext", owner),
+          sampleContent()
+        )
+      ).status
+    ).toBe(200);
     expect(revalidateExtensions).toHaveBeenCalledTimes(1);
     await insertRevision(db, {
       id: "proposal",
@@ -240,7 +265,13 @@ describe("self-service publishing and atomic publication preconditions", () => {
       content: JSON.stringify(sampleContent())
     });
     expect(
-      (await put(path + "/revisions/proposal", owner, sampleContent())).status
+      (
+        await put(
+          path + "/revisions/proposal",
+          await publicationHeaders("existing-ext", owner),
+          sampleContent()
+        )
+      ).status
     ).toBe(200);
     expect(revalidateExtensions).toHaveBeenCalledTimes(2);
     expect(
@@ -274,7 +305,10 @@ describe("self-service publishing and atomic publication preconditions", () => {
       (
         await put(
           path + "/revisions/proposal",
-          await authHeaders("owner-1"),
+          await publicationHeaders(
+            "existing-ext",
+            await authHeaders("owner-1")
+          ),
           sampleContent()
         )
       ).status

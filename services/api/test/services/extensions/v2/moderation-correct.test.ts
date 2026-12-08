@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import { wrapD1WithHook } from "./db-interceptor";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   db,
   authHeaders,
@@ -60,7 +61,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     await seedPublished();
     const response = await post(
       PATH,
-      await authHeaders("mod-1"),
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
       correctBody()
     );
     expect(response.status).toBe(200);
@@ -99,7 +100,9 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
   it("requires auth", async () => {
     const res = await post(
       PATH,
-      { "Content-Type": "application/json" },
+      await publicationHeaders("live-ext", {
+        "Content-Type": "application/json"
+      }),
       correctBody()
     );
     expect(res.status).toBe(401);
@@ -107,7 +110,11 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
 
   it("blocks non-moderators", async () => {
     await seedPublished();
-    const res = await post(PATH, await authHeaders("user-1"), correctBody());
+    const res = await post(
+      PATH,
+      await publicationHeaders("live-ext", await authHeaders("user-1")),
+      correctBody()
+    );
     expect(res.status).toBe(403);
     await expect(res.json()).resolves.toMatchObject({
       error: { code: "FORBIDDEN" }
@@ -129,7 +136,11 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
       }
     });
 
-    const res = await post(PATH, headers, correctBody());
+    const res = await post(
+      PATH,
+      await publicationHeaders("live-ext", headers),
+      correctBody()
+    );
     expect(res.status).toBe(403);
     await expect(res.json()).resolves.toMatchObject({
       error: { code: "ACCOUNT_INACTIVE" }
@@ -143,7 +154,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     await insertUser(db, { id: "mod-1", is_moderator: 1 });
     const res = await post(
       "/extensions/v2/extensions/no-such-extension/moderator-correct",
-      await authHeaders("mod-1"),
+      await publicationHeaders("no-such-extension", await authHeaders("mod-1")),
       correctBody()
     );
     expect(res.status).toBe(404);
@@ -161,7 +172,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     });
     const res = await post(
       "/extensions/v2/extensions/draft-ext/moderator-correct",
-      await authHeaders("mod-1"),
+      await publicationHeaders("draft-ext", await authHeaders("mod-1")),
       correctBody()
     );
     expect(res.status).toBe(409);
@@ -179,7 +190,11 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
       )
       .bind(new Date().toISOString(), "cause", "live-ext")
       .run();
-    const res = await post(PATH, await authHeaders("mod-1"), correctBody());
+    const res = await post(
+      PATH,
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
+      correctBody()
+    );
     expect(res.status).toBe(409);
     await expect(res.json()).resolves.toMatchObject({
       error: { code: "CONFLICT" }
@@ -197,7 +212,11 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
       content: JSON.stringify(sampleContent({ name: "Author Edit" }))
     });
 
-    const res = await post(PATH, await authHeaders("mod-1"), correctBody());
+    const res = await post(
+      PATH,
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
+      correctBody()
+    );
     expect(res.status).toBe(409);
     await expect(res.json()).resolves.toMatchObject({
       error: {
@@ -217,7 +236,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     await seedPublished();
     const res = await post(
       PATH,
-      await authHeaders("mod-1"),
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
       correctBody({ correction_note: "   " })
     );
     expect(res.status).toBe(422);
@@ -227,7 +246,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     await seedPublished();
     const res = await post(
       PATH,
-      await authHeaders("mod-1"),
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
       correctBody({ correction_note: "x".repeat(2001) })
     );
     expect(res.status).toBe(422);
@@ -238,7 +257,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     await seedPublished();
     const res = await post(
       PATH,
-      await authHeaders("mod-1"),
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
       correctBody({ readme: "" })
     );
     expect(res.status).toBe(422);
@@ -251,7 +270,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
 
     const res = await post(
       PATH,
-      await authHeaders("mod-1"),
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
       correctBody({ name: "Fixed Extension", readme: "# Fixed" })
     );
     expect(res.status).toBe(200);
@@ -312,7 +331,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     });
     const res = await post(
       "/extensions/v2/extensions/live-EXT/moderator-correct",
-      await authHeaders("mod-1"),
+      await publicationHeaders("live-EXT", await authHeaders("mod-1")),
       correctBody()
     );
     expect(res.status).toBe(200);
@@ -349,7 +368,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
 
     const res = await post(
       "/extensions/v2/extensions/history-ext/moderator-correct",
-      await authHeaders("mod-1"),
+      await publicationHeaders("history-ext", await authHeaders("mod-1")),
       { ...sampleContent(), readme: "# Corrected", correction_note: "typo" }
     );
     expect(res.status).toBe(200);

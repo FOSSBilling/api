@@ -33,6 +33,7 @@ import { contentManifest } from "../../../../src/services/extensions/v2/packages
 import { sha256 } from "@fossbilling/extension-packaging/checksum";
 import app from "../../../../src/app/index";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   authHeaders,
   seedDeveloper,
@@ -1211,7 +1212,7 @@ describe("stored directory packages", () => {
     const description = "Moderator correction";
     const response = await post(
       `${root}/extensions/package-demo/moderator-correct`,
-      await authHeaders("moderator"),
+      await publicationHeaders("package-demo", await authHeaders("moderator")),
       {
         ...content(artifact),
         description,
@@ -1314,7 +1315,7 @@ describe("stored directory packages", () => {
     expect(b2.calls).toHaveLength(callsBeforeApproval);
     const update = await put(
       `${root}/extensions/package-demo`,
-      await authHeaders("owner"),
+      await publicationHeaders("package-demo", await authHeaders("owner")),
       { ...content(artifact), description: "Updated listing description" }
     );
     expect(update.status).toBe(200);
@@ -1478,7 +1479,7 @@ describe("stored directory packages", () => {
     expect(replacement.sha256).not.toBe(first.sha256);
     const replaced = await put(
       `${root}/extensions/package-demo/revisions/${revision}`,
-      await authHeaders("owner"),
+      await publicationHeaders("package-demo", await authHeaders("owner")),
       content(replacement)
     );
     expect(replaced.status).toBe(202);
@@ -1504,7 +1505,7 @@ describe("stored directory packages", () => {
       (
         await put(
           `${root}/extensions/package-demo`,
-          await authHeaders("owner"),
+          await publicationHeaders("package-demo", await authHeaders("owner")),
           content(first)
         )
       ).status
@@ -1524,8 +1525,8 @@ describe("stored directory packages", () => {
     );
     const headers = await authHeaders("moderator");
     const path = `${root}/extensions/package-demo/moderator-correct`;
-    const correct = (artifact: typeof winner) =>
-      post(path, headers, {
+    const correct = async (artifact: typeof winner) =>
+      post(path, await publicationHeaders("package-demo", headers), {
         ...content(artifact),
         correction_note: "Publish reviewed release"
       });
@@ -1557,7 +1558,7 @@ describe("stored directory packages", () => {
       (
         await put(
           `${root}/extensions/package-demo`,
-          await authHeaders("owner"),
+          await publicationHeaders("package-demo", await authHeaders("owner")),
           sampleContent()
         )
       ).status
@@ -1719,13 +1720,13 @@ describe("stored directory packages", () => {
     const nextContent = content(second);
     const proposal = await put(
       `${root}/extensions/package-demo`,
-      await authHeaders("owner"),
+      await publicationHeaders("package-demo", await authHeaders("owner")),
       nextContent
     );
     expect(proposal.status).toBe(200);
     const response = await put(
       `${root}/extensions/package-demo`,
-      await authHeaders("owner"),
+      await publicationHeaders("package-demo", await authHeaders("owner")),
       {
         ...nextContent,
         releases: [...nextContent.releases, sampleContent().releases[0]]

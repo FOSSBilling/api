@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import { wrapD1WithHook } from "./db-interceptor";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   authHeaders,
   post,
@@ -208,7 +209,10 @@ describe("m2m publisher writes", () => {
     });
     const res = await put(
       "/extensions/v2/extensions/existing-ext",
-      await m2mHeaders(["extensions:push"]),
+      await publicationHeaders(
+        "existing-ext",
+        await m2mHeaders(["extensions:push"])
+      ),
       sampleContent({ name: "Edited" })
     );
     expect(res.status).toBe(202);
@@ -220,7 +224,10 @@ describe("m2m publisher writes", () => {
     expect(revision?.submitted_by).toBe(`m2m:${CLIENT}`);
     const repeated = await put(
       "/extensions/v2/extensions/existing-ext",
-      await m2mHeaders(["extensions:push"]),
+      await publicationHeaders(
+        "existing-ext",
+        await m2mHeaders(["extensions:push"])
+      ),
       sampleContent({ name: "Another Edit" })
     );
     expect(repeated.status).toBe(409);
@@ -238,7 +245,10 @@ describe("m2m publisher writes", () => {
     });
     const res = await put(
       "/extensions/v2/extensions/existing-ext",
-      await m2mHeaders(["extensions:push"]),
+      await publicationHeaders(
+        "existing-ext",
+        await m2mHeaders(["extensions:push"])
+      ),
       sampleContent({ name: "Edited" })
     );
     expect(res.status).toBe(403);
@@ -389,7 +399,7 @@ describe("m2m self-service publication permissions", () => {
       });
       const response = await put(
         "/extensions/v2/extensions/live",
-        await m2mHeaders(scopes),
+        await publicationHeaders("live", await m2mHeaders(scopes)),
         sampleContent({ name: "Updated" })
       );
       expect(response.status).toBe(code);
@@ -427,7 +437,7 @@ describe("m2m self-service publication permissions", () => {
     });
     const response = await put(
       "/extensions/v2/extensions/live",
-      headers,
+      await publicationHeaders("live", headers),
       sampleContent({ name: "Should not publish" })
     );
     expect(changed).toBe(true);

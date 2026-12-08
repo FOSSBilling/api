@@ -182,7 +182,7 @@
       "checkConstraints": {
         "developer_claims_status_check": {
           "name": "developer_claims_status_check",
-          "value": "\"developer_claims\".\"status\" IN ('pending', 'published', 'rejected')"
+          "value": "\"developer_claims\".\"status\" IN ('pending', 'approved', 'rejected')"
         },
         "developer_claims_github_org_verified_check": {
           "name": "developer_claims_github_org_verified_check",

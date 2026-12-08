@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   seedDeveloper,
   authHeaders,
@@ -75,7 +76,7 @@ describe("manifest v1 publishing", () => {
     };
     const edit = await put(
       "/extensions/v2/extensions/my_module",
-      await authHeaders("user-1"),
+      await publicationHeaders("my_module", await authHeaders("user-1")),
       updated
     );
     expect(edit.status).toBe(200);
@@ -193,7 +194,7 @@ describe("manifest v1 publishing", () => {
       (
         await put(
           `/extensions/v2/extensions/${id}`,
-          await authHeaders("user-1"),
+          await publicationHeaders(id, await authHeaders("user-1")),
           sampleContent()
         )
       ).status

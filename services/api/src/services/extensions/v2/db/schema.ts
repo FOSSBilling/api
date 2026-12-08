@@ -413,7 +413,7 @@ export const developerClaims = sqliteTable(
       .where(sql`${table.status} = 'pending'`),
     check(
       "developer_claims_status_check",
-      sql`${table.status} IN ('pending', 'published', 'rejected')`
+      sql`${table.status} IN ('pending', 'approved', 'rejected')`
     ),
     check(
       "developer_claims_github_org_verified_check",

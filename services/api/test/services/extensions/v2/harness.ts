@@ -216,32 +216,20 @@ export async function seedOwnedExtension(): Promise<void> {
   });
 }
 
-async function withPublicationToken(
-  path: string,
-  headers: Record<string, string>,
-  method: "POST" | "PUT"
-) {
-  const match =
-    /^\/extensions\/v2\/extensions\/([^/?]+)(?:\/revisions\/[^/?]+|\/moderator-correct)?(?:\?.*)?$/.exec(
-      path
-    );
-  if (
-    match &&
-    (method === "PUT" || path.split("?")[0].endsWith("/moderator-correct")) &&
-    !Object.keys(headers).some((key) => key.toLowerCase() === "if-match")
-  ) {
-    const row = await db
-      .prepare(
-        "SELECT published_revision_id FROM extensions WHERE lower(identifier)=lower(?)"
-      )
-      .bind(decodeURIComponent(match[1]))
-      .first<{ published_revision_id: string | null }>();
-    headers = {
-      ...headers,
-      "If-Match": `"${row?.published_revision_id ?? "none"}"`
-    };
-  }
-  return headers;
+export async function publicationHeaders(
+  identifier: string,
+  headers: Record<string, string>
+): Promise<Record<string, string>> {
+  const row = await db
+    .prepare(
+      "SELECT published_revision_id FROM extensions WHERE lower(identifier)=lower(?)"
+    )
+    .bind(identifier)
+    .first<{ published_revision_id: string | null }>();
+  return {
+    ...headers,
+    "If-Match": `"${row?.published_revision_id ?? "none"}"`
+  };
 }
 
 export async function post(
@@ -249,7 +237,6 @@ export async function post(
   headers: Record<string, string>,
   body?: unknown
 ) {
-  headers = await withPublicationToken(path, headers, "POST");
   const ctx = createExecutionContext();
   const res = await app.request(
     path,
@@ -293,7 +280,6 @@ export async function put(
   headers: Record<string, string>,
   body?: unknown
 ) {
-  headers = await withPublicationToken(path, headers, "PUT");
   const ctx = createExecutionContext();
   const res = await app.request(
     path,

@@ -28,6 +28,7 @@ import { databaseError } from "../../../../src/services/extensions/v2/db/errors"
 import { ExtensionsDatabase } from "../../../../src/services/extensions/v2/db/extensions";
 import { wrapD1WithHook } from "./db-interceptor";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   db,
   authHeaders,
@@ -342,7 +343,7 @@ describe("Extension resource admission", () => {
       (
         await put(
           `/extensions/v2/extensions/${id}`,
-          await authHeaders("owner"),
+          await publicationHeaders(id, await authHeaders("owner")),
           sampleContent()
         )
       ).status
@@ -493,12 +494,12 @@ describe("Extension resource admission", () => {
           : operation === "edit"
             ? await put(
                 "/extensions/v2/extensions/live",
-                await authHeaders("owner"),
+                await publicationHeaders("live", await authHeaders("owner")),
                 sampleContent()
               )
             : await post(
                 "/extensions/v2/extensions/live/moderator-correct",
-                await authHeaders("mod"),
+                await publicationHeaders("live", await authHeaders("mod")),
                 { ...sampleContent(), correction_note: "Fix" }
               );
       expect(res.status).toBe(503);
@@ -521,7 +522,7 @@ describe("Extension resource admission", () => {
       ...Array.from({ length: 6 }, (_, i) => create(`concurrent-${i}`)),
       put(
         "/extensions/v2/extensions/live",
-        await authHeaders("owner"),
+        await publicationHeaders("live", await authHeaders("owner")),
         sampleContent()
       )
     ]);

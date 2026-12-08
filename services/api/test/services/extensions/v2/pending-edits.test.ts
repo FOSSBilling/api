@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import { wrapD1WithHook } from "./db-interceptor";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   db,
   authHeaders,
@@ -43,7 +44,7 @@ async function pending() {
 async function replace(id: string, user = "owner") {
   return put(
     `${root}/revisions/${id}`,
-    await authHeaders(user),
+    await publicationHeaders("new-ext", await authHeaders(user)),
     sampleContent({ name: "Updated" })
   );
 }
@@ -123,7 +124,7 @@ describe("pending submission replacement", () => {
       });
       const response = await put(
         "/extensions/v2/extensions/NEW-EXT/revisions/canonical-revision",
-        await authHeaders("owner"),
+        await publicationHeaders("NEW-EXT", await authHeaders("owner")),
         sampleContent({ name: "Updated" })
       );
       expect(response.status).toBe(202);
@@ -241,9 +242,13 @@ describe("pending submission replacement", () => {
     const old = await pending();
     expect(
       (
-        await put(`${root}/revisions/${old}`, await authHeaders("owner"), {
-          name: "Invalid"
-        })
+        await put(
+          `${root}/revisions/${old}`,
+          await publicationHeaders("new-ext", await authHeaders("owner")),
+          {
+            name: "Invalid"
+          }
+        )
       ).status
     ).toBe(422);
     expect((await getRevision(db, old))!.status).toBe("pending");

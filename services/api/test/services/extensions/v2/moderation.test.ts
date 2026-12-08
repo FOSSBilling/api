@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { wrapD1WithHook } from "./db-interceptor";
 import { ExtensionRevisionSchema } from "../../../../src/services/extensions/v2/schemas/revisions";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   developerApproval,
   db,
@@ -495,7 +496,7 @@ describe("Extensions API v2", () => {
 
       const edit = await put(
         `/extensions/v2/extensions/${first.id}`,
-        await authHeaders("user-1"),
+        await publicationHeaders(first.id, await authHeaders("user-1")),
         sampleContent({ name: "Second Version" })
       );
       const { result } = (await edit.json()) as {
@@ -613,7 +614,7 @@ describe("Extensions API v2", () => {
       });
       const second = await put(
         `/extensions/v2/extensions/${first.id}`,
-        await authHeaders("user-1"),
+        await publicationHeaders(first.id, await authHeaders("user-1")),
         sampleContent({ name: "Second" })
       );
       const secondId = (
@@ -718,7 +719,7 @@ describe("Extensions API v2", () => {
 
       const edit = await put(
         "/extensions/v2/extensions/Existing-Ext",
-        await authHeaders("owner-1"),
+        await publicationHeaders("Existing-Ext", await authHeaders("owner-1")),
         sampleContent()
       );
       expect(edit.status).toBe(200);
@@ -802,7 +803,7 @@ describe("Extensions API v2", () => {
 
       const retry = await put(
         `/extensions/v2/extensions/${id}`,
-        await authHeaders("user-1"),
+        await publicationHeaders(id, await authHeaders("user-1")),
         sampleContent({ name: "Fixed" })
       );
       expect(retry.status).toBe(202);
