@@ -1,4 +1,3 @@
-import { schedulePublishedIconUpdate } from "../../../../lib/adapters/cloudflare/package-assets";
 import {
   paceContentAccount,
   requireApproveAccess,
@@ -38,6 +37,7 @@ import { ExtensionUpdateSchema } from "../schemas/extensions";
 import { DeveloperProfilesDatabase } from "../db/developer-profiles";
 import { ExtensionsDatabase } from "../db/extensions";
 import { ExtensionRevisionsDatabase } from "../db/revisions";
+import { publicPackageAssetBase } from "../packages/store";
 import { notifyAuthor } from "./notify";
 import { revalidateExtensions } from "../revalidate";
 import { ExtensionsV2App } from "./app";
@@ -99,7 +99,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
     const { review_note } = c.req.valid("json");
     const query = c.req.valid("query");
     const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
-    const db = new ExtensionRevisionsDatabase(extDb);
+    const db = new ExtensionRevisionsDatabase(extDb, publicPackageAssetBase(c));
     const publisher = getPublisher(c);
     // The first-party carve-out: a can_publish client approves a revision on
     // its own mapped developer's extension. The mapping and publish flag are
@@ -119,7 +119,6 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
       const status = statusFromWriteErrorCode(error?.code);
       return c.json(errorBody(error, "Unable to approve revision"), status);
     }
-    schedulePublishedIconUpdate(c, id);
     const notified = await notifyAuthor(c, extDb, query, {
       kind: "revision-approved",
       extensionId: id,
@@ -406,7 +405,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
     const { id } = c.req.valid("param");
     const { correction_note, ...content } = c.req.valid("json");
     const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
-    const db = new ExtensionsDatabase(extDb);
+    const db = new ExtensionsDatabase(extDb, publicPackageAssetBase(c));
     const { data, error } = await db.moderatorCorrect(
       id,
       auth.userId,
@@ -418,7 +417,6 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
       const status = statusFromContentWriteError(error?.code);
       return c.json(errorBody(error, "Unable to correct extension"), status);
     }
-    schedulePublishedIconUpdate(c, id);
     revalidateExtensions(c);
     return c.json(
       {

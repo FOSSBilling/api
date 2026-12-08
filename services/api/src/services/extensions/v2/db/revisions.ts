@@ -1,4 +1,4 @@
-import { packageIconUrl, validatePackageContent } from "./packages";
+import { packageIconProjection, validatePackageContent } from "./packages";
 import { manifestMetadata } from "../schemas/manifest";
 import { MAX_CONTENT_BYTES } from "../resource-limits";
 import { and, asc, desc, eq, gt, lt, or, sql, SQL } from "drizzle-orm";
@@ -137,7 +137,10 @@ function parseSummaryRow(row: SummaryRow): ExtensionRevisionSummary {
 }
 
 export class ExtensionRevisionsDatabase {
-  constructor(private db: ExtensionsDb) {}
+  constructor(
+    private db: ExtensionsDb,
+    private publicAssetBase: string | null = null
+  ) {}
 
   // Proposes an edit to an existing extension. Ownership is resolved inside
   // the insert rather than by a preceding SELECT: the extension names its
@@ -859,10 +862,11 @@ export class ExtensionRevisionsDatabase {
     // ownership change caught by the claim's WHERE also blocks the publish -
     // a guarantee that's easy to silently lose by rewriting this as two
     // independent query-builder calls.
+    const icon = packageIconProjection(content, this.publicAssetBase);
     return toD1Statement(this.db.$client, {
       sql: `UPDATE extensions
             SET type = ?, name = ?, description = ?, releases = ?, website = ?,
-                license = ?, icon_url = ?, readme = ?, source = ?, version = ?,
+                license = ?, icon_url = ${icon.sql}, readme = ?, source = ?, version = ?,
                 download_url = ?, manifest = ?,
                 published_at = COALESCE(published_at, CURRENT_TIMESTAMP),
                 published_revision_id = ?,
@@ -875,7 +879,7 @@ export class ExtensionRevisionsDatabase {
         JSON.stringify(content.releases),
         content.homepage_url ?? "",
         JSON.stringify(content.license),
-        packageIconUrl(content),
+        ...icon.params,
         content.readme,
         JSON.stringify(content.source),
         content.version,
