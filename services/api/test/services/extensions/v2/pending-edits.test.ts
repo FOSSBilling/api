@@ -136,7 +136,7 @@ describe("pending submission replacement", () => {
       );
     }
   );
-  it("preserves the published version and reviewed history", async () => {
+  it("publishes a replacement and preserves reviewed history", async () => {
     const approved = await pending();
     expect(
       (
@@ -147,17 +147,17 @@ describe("pending submission replacement", () => {
         )
       ).status
     ).toBe(200);
-    const next = await put(
-      root,
-      await authHeaders("owner"),
-      sampleContent({ name: "Proposed" })
-    );
-    const { result } = (await next.json()) as {
-      result: { revision_id: string };
-    };
-    expect((await replace(result.revision_id)).status).toBe(202);
-    expect((await getExtension(db, "new-ext"))!.name).toBe("New Extension");
-    expect((await getRevision(db, approved))!.status).toBe("approved");
+    await insertRevision(db, {
+      id: "proposal",
+      extension_identifier: "new-ext",
+      developer_identifier: "dev",
+      submitted_by: "owner",
+      content: JSON.stringify(sampleContent({ name: "Proposed" }))
+    });
+    const response = await replace("proposal");
+    expect(response.status).toBe(200);
+    expect((await getExtension(db, "new-ext"))!.name).toBe("Updated");
+    expect((await getRevision(db, approved))!.status).toBe("published");
     expect(await listRevisions(db)).toHaveLength(2);
   });
   it("rejects a review that won the race without creating another submission", async () => {
@@ -176,8 +176,8 @@ describe("pending submission replacement", () => {
         env.DB_EXTENSIONS = hooked;
       }
     });
-    expect((await replace(old)).status).toBe(409);
-    expect((await getRevision(db, old))!.status).toBe("approved");
+    expect((await replace(old)).status).toBe(412);
+    expect((await getRevision(db, old))!.status).toBe("published");
     expect(await listRevisions(db)).toHaveLength(1);
   });
   it("rolls back deletion if the new revision cannot be inserted", async () => {
@@ -208,7 +208,7 @@ describe("pending submission replacement", () => {
     const headers = await moderator();
     let fired = false;
     env.DB_EXTENSIONS = wrapD1WithHook(db, async (sql) => {
-      if (!fired && sql.includes("SET status = 'approved'")) {
+      if (!fired && sql.includes("SET status = 'published'")) {
         fired = true;
         const hooked = env.DB_EXTENSIONS;
         env.DB_EXTENSIONS = db;

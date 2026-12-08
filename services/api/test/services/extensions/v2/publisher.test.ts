@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:workers";
+import { wrapD1WithHook } from "./db-interceptor";
 import {
   setupExtensionsV2Tests,
   authHeaders,
@@ -331,126 +332,183 @@ describe("m2m publisher writes", () => {
   });
 });
 
-describe("m2m publisher auto-approval", () => {
+describe("m2m self-service publication permissions", () => {
   beforeEach(async () => {
     await activateM2mJwks();
     await insertUser(db, { id: MODERATOR, is_moderator: 1 });
     await seedDeveloper(DEVELOPER, OWNER);
   });
-  afterEach(() => {
-    deactivateM2mJwks();
-  });
-
-  it("publishes a pending revision when can_publish is set", async () => {
+  afterEach(deactivateM2mJwks);
+  it("requires a moderator for initial approval even for a full publisher", async () => {
     await registerPublisher(true);
+    const headers = await m2mHeaders(["extensions:push", "extensions:publish"]);
     const created = await post(
       "/extensions/v2/extensions",
-      await m2mHeaders(["extensions:push", "extensions:publish"]),
-      sampleCreate({ extensionId: "auto-published" })
+      headers,
+      sampleCreate({ extensionId: "first" })
     );
     expect(created.status).toBe(201);
-    const createdBody = (await created.json()) as {
-      result: { revision_id: string };
+    const { result } = (await created.json()) as {
+      result: { revision_id: string; status: string };
     };
-    const revisionId = createdBody.result.revision_id;
-
-    const approved = await post(
-      `/extensions/v2/extensions/auto-published/revisions/${revisionId}/approve?notify=false`,
-      await m2mHeaders(["extensions:publish"]),
-      {}
+    expect(result.status).toBe("pending");
+    const path = `/extensions/v2/extensions/first/revisions/${result.revision_id}/approve?notify=false`;
+    expect((await post(path, headers, {})).status).toBe(403);
+    expect((await post(path, await authHeaders(MODERATOR), {})).status).toBe(
+      200
     );
-    expect(approved.status).toBe(200);
-
-    const revision = await revisionRow(revisionId);
-    expect(revision?.status).toBe("approved");
-    expect(revision?.reviewer_id).toBe(`m2m:${CLIENT}`);
-    expect(String(revision?.review_note)).toContain(
-      `[auto publisher=${CLIENT}]`
-    );
-    const ext = await db
-      .prepare(
-        "SELECT published_at, published_revision_id FROM extensions WHERE identifier= ?"
-      )
-      .bind("auto-published")
-      .first<{ published_at: string | null; published_revision_id: string }>();
-    expect(ext?.published_at).not.toBeNull();
-    expect(ext?.published_revision_id).toBe(revisionId);
+    expect(await revisionRow(result.revision_id)).toMatchObject({
+      status: "published",
+      publication_method: "moderator_review",
+      reviewer_id: MODERATOR
+    });
   });
-
-  it("rejects approval when the mapping lacks can_publish", async () => {
-    await registerPublisher(false);
-    const created = await post(
-      "/extensions/v2/extensions",
-      await m2mHeaders(["extensions:push"]),
-      sampleCreate({ extensionId: "no-auto-publish" })
+  it.each([
+    {
+      grant: true,
+      scopes: ["extensions:push", "extensions:publish"],
+      code: 200,
+      status: "published"
+    },
+    {
+      grant: false,
+      scopes: ["extensions:push", "extensions:publish"],
+      code: 202,
+      status: "pending"
+    },
+    { grant: true, scopes: ["extensions:push"], code: 202, status: "pending" },
+    { grant: false, scopes: ["extensions:push"], code: 202, status: "pending" }
+  ])(
+    "requires both publication grants: $grant / $scopes",
+    async ({ grant, scopes, code, status }) => {
+      await registerPublisher(grant);
+      await insertExtension(db, {
+        identifier: "live",
+        developer_identifier: DEVELOPER,
+        name: "Original"
+      });
+      const response = await put(
+        "/extensions/v2/extensions/live",
+        await m2mHeaders(scopes),
+        sampleContent({ name: "Updated" })
+      );
+      expect(response.status).toBe(code);
+      const { result } = (await response.json()) as {
+        result: { revision_id: string; status: string };
+      };
+      expect(result.status).toBe(status);
+      expect(await revisionRow(result.revision_id)).toMatchObject({
+        status,
+        reviewer_id: null,
+        reviewed_at: null,
+        publication_method: status === "published" ? "machine_publish" : null
+      });
+    }
+  );
+  it.each([
+    "UPDATE m2m_publisher_clients SET revoked_at=CURRENT_TIMESTAMP",
+    "UPDATE m2m_publisher_clients SET can_publish=0",
+    "UPDATE developers SET ownership_epoch=ownership_epoch+1",
+    "UPDATE users SET deleted_at=CURRENT_TIMESTAMP WHERE id='owner-1'"
+  ])("checks machine authority again at publication: %s", async (mutation) => {
+    await registerPublisher();
+    await insertExtension(db, {
+      identifier: "live",
+      developer_identifier: DEVELOPER,
+      name: "Original"
+    });
+    const headers = await m2mHeaders(["extensions:push", "extensions:publish"]);
+    let changed = false;
+    env.DB_EXTENSIONS = wrapD1WithHook(db, async (sql) => {
+      if (!changed && sql.startsWith("INSERT INTO extension_revisions")) {
+        changed = true;
+        await db.prepare(mutation).run();
+      }
+    });
+    const response = await put(
+      "/extensions/v2/extensions/live",
+      headers,
+      sampleContent({ name: "Should not publish" })
     );
-    expect(created.status).toBe(201);
-    const createdBody = (await created.json()) as {
-      result: { revision_id: string };
-    };
-    const revisionId = createdBody.result.revision_id;
-
-    const approved = await post(
-      `/extensions/v2/extensions/no-auto-publish/revisions/${revisionId}/approve?notify=false`,
-      await m2mHeaders(["extensions:publish"]),
-      {}
+    expect(changed).toBe(true);
+    expect(response.status).toBe(403);
+    expect(await db.prepare("SELECT name FROM extensions").first("name")).toBe(
+      "Original"
     );
-    expect(approved.status).toBe(403);
-    const body = (await approved.json()) as {
-      error: { message: string };
-    };
-    expect(body.error.message).toContain("cannot publish");
+    expect(
+      await db
+        .prepare("SELECT count(*) FROM extension_revisions")
+        .first("count(*)")
+    ).toBe(0);
   });
-
-  it("rejects approval without the publish scope", async () => {
-    await registerPublisher(true);
-    const created = await post(
-      "/extensions/v2/extensions",
-      await m2mHeaders(["extensions:push"]),
-      sampleCreate({ extensionId: "scope-gate" })
-    );
-    expect(created.status).toBe(201);
-    const createdBody = (await created.json()) as {
-      result: { revision_id: string };
-    };
-    const revisionId = createdBody.result.revision_id;
-
-    const approved = await post(
-      `/extensions/v2/extensions/scope-gate/revisions/${revisionId}/approve?notify=false`,
-      await m2mHeaders(["extensions:push"]),
-      {}
-    );
-    expect(approved.status).toBe(403);
-    const body = (await approved.json()) as {
-      error: { message: string };
-    };
-    expect(body.error.message).toContain("extensions:publish");
+  it("protects the machine history read if registration changes after authentication", async () => {
+    await registerPublisher();
+    await insertExtension(db, {
+      identifier: "hidden",
+      developer_identifier: DEVELOPER,
+      delisted_at: "2026-01-01"
+    });
+    const headers = await m2mHeaders(["extensions:push"]);
+    let changed = false;
+    env.DB_EXTENSIONS = wrapD1WithHook(db, async (sql) => {
+      if (!changed && sql.includes("JOIN users actor")) {
+        changed = true;
+        await db
+          .prepare(
+            "UPDATE m2m_publisher_clients SET revoked_at=CURRENT_TIMESTAMP"
+          )
+          .run();
+      }
+    });
+    expect(
+      (await get("/extensions/v2/extensions/hidden", headers)).status
+    ).toBe(404);
+    expect(changed).toBe(true);
   });
-
-  it("keeps moderator approval working alongside the carve-out", async () => {
-    await registerPublisher(true);
-    await post(
-      "/extensions/v2/extensions",
-      await m2mHeaders(["extensions:push"]),
-      sampleCreate({ extensionId: "mod-approved" })
+  it("reads delisted history privately, but only within its current developer binding", async () => {
+    await registerPublisher();
+    await insertExtension(db, {
+      identifier: "hidden",
+      developer_identifier: DEVELOPER,
+      delisted_at: "2026-01-01"
+    });
+    const headers = await m2mHeaders(["extensions:push"]);
+    const response = await get("/extensions/v2/extensions/hidden", headers);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toMatchObject({
+      result: {
+        published_revision_id: null,
+        published: { releases: [] },
+        delisted: { at: "2026-01-01" }
+      }
+    });
+    expect((await get("/extensions/v2/extensions/hidden", {})).status).toBe(
+      404
     );
-    const pending = await get(
-      "/extensions/v2/revisions?status=pending",
+    await seedDeveloper("other-dev", "other-owner");
+    await insertExtension(db, {
+      identifier: "other",
+      developer_identifier: "other-dev"
+    });
+    expect((await get("/extensions/v2/extensions/other", headers)).status).toBe(
+      404
+    );
+    expect(
+      (
+        await get(
+          "/extensions/v2/extensions/hidden",
+          await m2mHeaders(["extensions:publish"])
+        )
+      ).status
+    ).toBe(403);
+    await del(
+      `/extensions/v2/m2m/clients/${CLIENT}`,
       await authHeaders(MODERATOR)
     );
-    expect(pending.status).toBe(200);
-    const { result } = (await pending.json()) as {
-      result: Array<{ id: string }>;
-    };
-    expect(result).toHaveLength(1);
-    const approved = await post(
-      `/extensions/v2/extensions/mod-approved/revisions/${result[0].id}/approve?notify=false`,
-      await authHeaders(MODERATOR),
-      {}
-    );
-    expect(approved.status).toBe(200);
-    const revision = await revisionRow(result[0].id);
-    expect(revision?.reviewer_id).toBe(MODERATOR);
+    expect(
+      (await get("/extensions/v2/extensions/hidden", headers)).status
+    ).toBe(403);
   });
 });
 

@@ -246,12 +246,14 @@ export const extensionRevisions = sqliteTable(
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
     reviewedAt: text("reviewed_at"),
+    publicationMethod: text("publication_method"),
+    publishedAt: text("published_at"),
     ownershipEpoch: integer("ownership_epoch").notNull().default(1)
   },
   (table) => [
     index("idx_extension_revisions_retention").on(
       table.compactedAt,
-      table.reviewedAt,
+      sql`COALESCE(${table.publishedAt}, ${table.reviewedAt})`,
       table.id,
       table.status
     ),
@@ -294,7 +296,7 @@ export const extensionRevisions = sqliteTable(
     // rowid tie-break to a per-row sort.
     index("idx_extension_revisions_reviewed")
       .on(table.extensionId, table.reviewedAt)
-      .where(sql`${table.status} IN ('approved', 'rejected')`),
+      .where(sql`${table.reviewedAt} IS NOT NULL`),
     // Covers the pending-revision guard ("submitter has fewer than 10
     // pending revisions") and delete-account rejection, which otherwise
     // scan all of a submitter's revisions across every status.
@@ -303,7 +305,11 @@ export const extensionRevisions = sqliteTable(
       .where(sql`${table.status} = 'pending'`),
     check(
       "extension_revisions_status_check",
-      sql`${table.status} IN ('pending', 'approved', 'rejected')`
+      sql`${table.status} IN ('pending', 'published', 'rejected')`
+    ),
+    check(
+      "extension_revisions_publication_method_check",
+      sql`${table.publicationMethod} IS NULL OR ${table.publicationMethod} IN ('moderator_review','moderator_correction','owner_update','machine_publish','legacy_unknown')`
     ),
     check(
       "extension_revisions_ownership_epoch_check",
@@ -407,7 +413,7 @@ export const developerClaims = sqliteTable(
       .where(sql`${table.status} = 'pending'`),
     check(
       "developer_claims_status_check",
-      sql`${table.status} IN ('pending', 'approved', 'rejected')`
+      sql`${table.status} IN ('pending', 'published', 'rejected')`
     ),
     check(
       "developer_claims_github_org_verified_check",

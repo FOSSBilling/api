@@ -1,8 +1,7 @@
 import {
   paceContentAccount,
-  requireApproveAccess,
   requireModerator,
-  getPublisher
+  requirePublicationPrecondition
 } from "../middleware";
 import { getExtensionsDb } from "../../../../lib/db";
 import { getAuth } from "../../../../lib/auth/index";
@@ -12,7 +11,7 @@ import {
   listErrorStatus,
   listPayload,
   setContentRetryAfter,
-  statusFromContentWriteError,
+  statusFromRevisionWriteError,
   statusFromWriteErrorCode
 } from "./errors";
 import {
@@ -32,7 +31,10 @@ import {
   DeveloperApprovalSchema,
   DeveloperHistoryEntrySchema
 } from "../schemas/developers";
-import { RevisionIdParamSchema } from "../schemas/revisions";
+import {
+  RevisionIdParamSchema,
+  RevisionWriteHeadersSchema
+} from "../schemas/revisions";
 import { ExtensionUpdateSchema } from "../schemas/extensions";
 import { DeveloperProfilesDatabase } from "../db/developer-profiles";
 import { ExtensionsDatabase } from "../db/extensions";
@@ -53,7 +55,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
     tags: ["Moderation"],
     summary: "Approve a pending revision and publish it",
     security: [{ Bearer: [] }],
-    middleware: [requireApproveAccess()] as const,
+    middleware: [requireModerator()] as const,
     request: {
       params: RevisionIdParamSchema,
       query: NotifyQuerySchema,
@@ -68,7 +70,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
             schema: z.object({
               result: z.object({
                 id: z.string(),
-                status: z.literal("approved"),
+                status: z.literal("published"),
                 notified: NotifiedSchema
               })
             })
@@ -79,7 +81,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
       },
       ...authErrorResponses(
         errorResponse(
-          "The account is inactive or is not a moderator; machine clients are unregistered, revoked, stale after an ownership change, or hold neither can_publish nor the extensions:publish scope"
+          "The account is inactive or is not a moderator; machine clients cannot approve revisions"
         )
       ),
       404: errorResponse("No such revision on that extension"),
@@ -100,21 +102,12 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
     const query = c.req.valid("query");
     const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
     const db = new ExtensionRevisionsDatabase(extDb, publicPackageAssetBase(c));
-    const publisher = getPublisher(c);
-    // The first-party carve-out: a can_publish client approves a revision on
-    // its own mapped developer's extension. The mapping and publish flag are
-    // re-asserted inside approveAsPublisher's claim statement, so a revoke
-    // landing mid-request cannot publish. The client id is stamped into the
-    // review note - reviewer_id can only carry the synthetic user.
-    const { data, error } = publisher
-      ? await db.approveAsPublisher({
-          extensionId: id,
-          revisionId,
-          clientId: publisher.clientId,
-          reviewerId: auth.userId,
-          reviewNote: review_note
-        })
-      : await db.approve(id, revisionId, auth.userId, review_note);
+    const { data, error } = await db.approve(
+      id,
+      revisionId,
+      auth.userId,
+      review_note
+    );
     if (error || !data) {
       const status = statusFromWriteErrorCode(error?.code);
       return c.json(errorBody(error, "Unable to approve revision"), status);
@@ -340,7 +333,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
   });
 
   // Moderator correction of live content (api#251): unlike approve, which
-  // only publishes what an author proposed, this inserts an already-approved
+  // only publishes what an author proposed, this inserts an already-published
   // revision row and publishes it at once. No ?notify query and no mail
   // path - the correction is recorded in history, and the author is not
   // emailed.
@@ -350,9 +343,14 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
     tags: ["Moderation"],
     summary: "Correct a published extension's live content as a moderator",
     security: [{ Bearer: [] }],
-    middleware: [requireModerator(), paceContentAccount()] as const,
+    middleware: [
+      requireModerator(),
+      requirePublicationPrecondition(),
+      paceContentAccount()
+    ] as const,
     request: {
       params: IdParamSchema,
+      headers: RevisionWriteHeadersSchema,
       body: {
         content: {
           "application/json": {
@@ -374,16 +372,20 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
                 id: z.uuidv7(),
                 identifier: z.string(),
                 revision_id: z.string(),
-                status: z.literal("approved")
+                status: z.literal("published")
               })
             })
           }
         },
         description:
-          "Content corrected and published. Recorded as an approved moderator revision; no author email is sent."
+          "Content corrected and published. Recorded as a published moderator correction; no author email is sent."
       },
       ...authErrorResponses(ModeratorForbiddenResponse),
       404: errorResponse("No such extension"),
+      412: errorResponse(
+        "Published content changed; reload and rebuild the correction"
+      ),
+      428: errorResponse("If-Match publication token required"),
       409: errorResponse(
         "Extension is unpublished or delisted, or an edit is already awaiting review"
       ),
@@ -403,6 +405,9 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
   app.openapi(correctRoute, async (c) => {
     const auth = getAuth(c);
     const { id } = c.req.valid("param");
+    const match = c.req.valid("header")["if-match"];
+    const expectedPublishedRevisionId =
+      match === '"none"' ? null : match.slice(1, -1);
     const { correction_note, ...content } = c.req.valid("json");
     const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
     const db = new ExtensionsDatabase(extDb, publicPackageAssetBase(c));
@@ -410,11 +415,12 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
       id,
       auth.userId,
       content,
-      correction_note
+      correction_note,
+      expectedPublishedRevisionId
     );
     if (error || !data) {
       setContentRetryAfter(c, error?.code);
-      const status = statusFromContentWriteError(error?.code);
+      const status = statusFromRevisionWriteError(error?.code);
       return c.json(errorBody(error, "Unable to correct extension"), status);
     }
     revalidateExtensions(c);
@@ -424,7 +430,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
           id: data.id,
           identifier: data.identifier,
           revision_id: data.revisionId,
-          status: "approved" as const
+          status: "published" as const
         }
       },
       200
@@ -563,7 +569,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
               result: z.object({
                 revisions: z.object({
                   pending: z.number(),
-                  approved: z.number(),
+                  published: z.number(),
                   rejected: z.number()
                 }),
                 extensions: z.object({

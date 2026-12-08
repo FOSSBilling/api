@@ -147,7 +147,7 @@ describe("commit-time moderator authority", () => {
           expect(res.status).toBe(200);
           const after = await snapshot();
           if (action === "revision approve") {
-            expect(after.revision?.status).toBe("approved");
+            expect(after.revision?.status).toBe("published");
             expect(after.extension?.published_revision_id).toBe(
               "review-revision"
             );

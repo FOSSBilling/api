@@ -24,6 +24,8 @@ import {
   getRevision,
   insertDeveloper,
   insertExtension,
+  insertRevision,
+  insertUnpublishedExtension,
   listRevisions
 } from "./db-fixtures";
 
@@ -402,7 +404,7 @@ describe("Extensions API v2 writes", () => {
       expect(await countRevisions(db)).toBe(0);
     });
 
-    it("accepts an edit from the owner without changing the published content", async () => {
+    it("accepts an edit from the owner and publishes its revision immediately", async () => {
       await seedOwnedExtension();
       const res = await put(
         "/extensions/v2/extensions/existing-ext",
@@ -410,22 +412,26 @@ describe("Extensions API v2 writes", () => {
         sampleContent({ name: "Renamed" })
       );
 
-      expect(res.status).toBe(202);
+      expect(res.status).toBe(200);
       const [revision] = await listRevisions(db);
       expect(revision).toMatchObject({
         extension_id: (await getExtension(db, "existing-ext"))!.id,
-        status: "pending"
+        status: "published"
       });
       expect(JSON.parse(revision.content).name).toBe("Renamed");
 
       // Still the pre-edit content: an edit is a proposal, not a write.
       const stored = await getExtension(db, "existing-ext");
-      expect(stored?.name).toBe("Existing");
+      expect(stored?.name).toBe("Renamed");
       expect(stored?.published_at).not.toBeNull();
     });
 
     it("allows only one unreviewed edit per extension", async () => {
-      await seedOwnedExtension();
+      await seedDeveloper("dev", "owner-1");
+      await insertUnpublishedExtension(db, {
+        identifier: "existing-ext",
+        developer_identifier: "dev"
+      });
       const headers = await authHeaders("owner-1");
       expect(
         (
@@ -526,7 +532,7 @@ describe("Extensions API v2 writes", () => {
         sampleContent({ name: "Renamed" })
       );
 
-      expect(res.status).toBe(202);
+      expect(res.status).toBe(200);
       await expect(res.json()).resolves.toMatchObject({
         result: { identifier: "Existing-Ext" }
       });
@@ -576,8 +582,15 @@ describe("Extensions API v2 writes", () => {
         owner,
         sampleContent({ name: "Renamed" })
       );
-      expect(edit.status).toBe(202);
-      const first = (await edit.json()) as { result: { revision_id: string } };
+      expect(edit.status).toBe(200);
+      const first = { result: { revision_id: "first-proposal" } };
+      await insertRevision(db, {
+        id: first.result.revision_id,
+        extension_identifier: "Existing-Ext",
+        developer_identifier: "owner-developer",
+        submitted_by: "owner-1",
+        content: JSON.stringify(sampleContent())
+      });
 
       expect(
         (await get("/extensions/v2/extensions/EXISTING-EXT/revisions", owner))
@@ -598,13 +611,18 @@ describe("Extensions API v2 writes", () => {
         owner,
         sampleContent({ name: "Second" })
       );
-      const second = (await retry.json()) as {
-        result: { revision_id: string };
-      };
+      expect(retry.status).toBe(200);
+      await insertRevision(db, {
+        id: "second-proposal",
+        extension_identifier: "Existing-Ext",
+        developer_identifier: "owner-developer",
+        submitted_by: "owner-1",
+        content: JSON.stringify(sampleContent({ name: "Second" }))
+      });
       expect(
         (
           await post(
-            `/extensions/v2/extensions/existing-ext/revisions/${second.result.revision_id}/approve`,
+            `/extensions/v2/extensions/existing-ext/revisions/second-proposal/approve`,
             mod,
             {}
           )
@@ -770,11 +788,13 @@ describe("Extensions API v2 writes", () => {
     it("shows a published extension and its unreviewed edit together", async () => {
       await seedOwnedExtension();
       const headers = await authHeaders("owner-1");
-      await put(
-        "/extensions/v2/extensions/existing-ext",
-        headers,
-        sampleContent({ name: "Renamed" })
-      );
+      await insertRevision(db, {
+        id: "proposed",
+        extension_identifier: "existing-ext",
+        developer_identifier: "owner-developer",
+        submitted_by: "owner-1",
+        content: JSON.stringify(sampleContent())
+      });
 
       const res = await get("/extensions/v2/extensions?scope=mine", headers);
       const data = (await res.json()) as {

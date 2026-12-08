@@ -346,7 +346,7 @@ describe("Extension resource admission", () => {
           sampleContent()
         )
       ).status
-    ).toBe(202);
+    ).toBe(200);
   });
   it("logs safe backend diagnostics without SQL or submitted content", () => {
     const error = Object.assign(
@@ -848,9 +848,14 @@ describe("Bounded revision reads and maintenance", () => {
       result: { content_available: true }
     });
   });
-  it("compacts only old reviewed bodies, preserves published/pending records and remains idempotent", async () => {
+  it("compacts old decided bodies, including unreviewed publications, while protecting current and pending content", async () => {
     await owned();
-    for (const id of ["old", "published"]) await insertHistory(id, "approved");
+    for (const id of ["old", "published"]) await insertHistory(id, "published");
+    await db
+      .prepare(
+        "UPDATE extension_revisions SET reviewed_at=NULL,published_at='2000-01-01 00:00:00',publication_method='owner_update' WHERE id='old'"
+      )
+      .run();
     await db
       .prepare(
         "UPDATE extensions SET published_revision_id='published' WHERE identifier='live'"
@@ -897,6 +902,17 @@ describe("Bounded revision reads and maintenance", () => {
     ).join("");
     expect(old?.content_hash).toBe(expectedHash);
     expect(old?.compacted_at).toBeTruthy();
+    expect(
+      await db
+        .prepare(
+          "SELECT published_at,publication_method,reviewed_at FROM extension_revisions WHERE id='old'"
+        )
+        .first()
+    ).toEqual({
+      published_at: "2000-01-01 00:00:00",
+      publication_method: "owner_update",
+      reviewed_at: null
+    });
     for (const id of ["published", "pending", "recent"])
       expect(
         await db

@@ -492,7 +492,7 @@ describe("moderation notification emails", () => {
     );
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toMatchObject({
-      result: { status: "approved", notified: true }
+      result: { status: "published", notified: true }
     });
     const body = JSON.parse(String(calls[0].init.body));
     expect(body.body).not.toContain("Moderator note");

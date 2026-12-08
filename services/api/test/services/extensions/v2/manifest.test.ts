@@ -78,19 +78,7 @@ describe("manifest v1 publishing", () => {
       await authHeaders("user-1"),
       updated
     );
-    expect(edit.status).toBe(202);
-    const { result: revision } = (await edit.json()) as {
-      result: { revision_id: string };
-    };
-    expect(
-      (
-        await post(
-          `/extensions/v2/extensions/my_module/revisions/${revision.revision_id}/approve`,
-          await authHeaders("moderator"),
-          {}
-        )
-      ).status
-    ).toBe(200);
+    expect(edit.status).toBe(200);
     await expect(
       (await get("/extensions/v2/extensions/my_module", {})).json()
     ).resolves.toMatchObject({
@@ -209,7 +197,7 @@ describe("manifest v1 publishing", () => {
           sampleContent()
         )
       ).status
-    ).toBe(202);
+    ).toBe(200);
   });
 
   it("accepts an omitted homepage and rejects old fields and unsafe package paths", async () => {

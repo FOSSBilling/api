@@ -537,7 +537,7 @@ describe("publisher package builds", () => {
       (
         await post(
           `${root}/extensions/package-demo/revisions/${revision}/approve`,
-          headers,
+          await authHeaders("publisher-moderator"),
           {}
         )
       ).status
@@ -1317,11 +1317,7 @@ describe("stored directory packages", () => {
       await authHeaders("owner"),
       { ...content(artifact), description: "Updated listing description" }
     );
-    expect(update.status).toBe(202);
-    const { result } = (await update.json()) as {
-      result: { revision_id: string };
-    };
-    expect((await approve(result.revision_id)).status).toBe(200);
+    expect(update.status).toBe(200);
     expect((await getExtension(db, "package-demo"))?.icon_url).toBe(
       published.icon_url
     );
@@ -1516,7 +1512,7 @@ describe("stored directory packages", () => {
     expect((await built(manifest(), replacementBytes)).id).toBe(replacement.id);
   });
 
-  it("locks a version even when two moderator corrections pass the preflight check", async () => {
+  it("rejects a stale moderator correction and preserves the winning locked ZIP", async () => {
     const original = await built();
     expect((await approve(await submitted(original))).status).toBe(200);
     const metadata = { ...manifest(), version: "1.1.0" };
@@ -1543,11 +1539,9 @@ describe("stored directory packages", () => {
       }
     });
     const stale = await correct(loser);
-    expect(stale.status).toBe(409);
+    expect(stale.status).toBe(412);
     expect(await stale.json()).toMatchObject({
-      error: {
-        message: "Published release ZIPs are locked; upload a new version"
-      }
+      error: { code: "PRECONDITION_FAILED" }
     });
     const download = await get(`${root}/packages/${winner.id}/download`, {});
     expect(new Uint8Array(await download.arrayBuffer())).toEqual(winningBytes);
@@ -1728,15 +1722,7 @@ describe("stored directory packages", () => {
       await authHeaders("owner"),
       nextContent
     );
-    expect(proposal.status).toBe(202);
-    expect(
-      (
-        await approve(
-          ((await proposal.json()) as { result: { revision_id: string } })
-            .result.revision_id
-        )
-      ).status
-    ).toBe(200);
+    expect(proposal.status).toBe(200);
     const response = await put(
       `${root}/extensions/package-demo`,
       await authHeaders("owner"),

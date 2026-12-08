@@ -7,13 +7,13 @@ import {
   db,
   authHeaders,
   post,
-  put,
   sampleContent,
   sampleCreate,
   seedDeveloper
 } from "./harness";
 import {
   insertUser,
+  insertRevision,
   insertExtension,
   insertUnpublishedExtension,
   countRevisions,
@@ -189,12 +189,13 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
 
   it("409s when a pending revision exists", async () => {
     await seedPublished();
-    const edit = await put(
-      "/extensions/v2/extensions/live-ext",
-      await authHeaders("user-1"),
-      sampleContent({ name: "Author Edit" })
-    );
-    expect(edit.status).toBe(202);
+    await insertRevision(db, {
+      id: "pending-author-edit",
+      extension_identifier: "live-ext",
+      developer_identifier: "new-developer",
+      submitted_by: "user-1",
+      content: JSON.stringify(sampleContent({ name: "Author Edit" }))
+    });
 
     const res = await post(PATH, await authHeaders("mod-1"), correctBody());
     expect(res.status).toBe(409);
@@ -243,7 +244,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     expect(res.status).toBe(422);
   });
 
-  it("corrects live content and records an approved moderator revision", async () => {
+  it("corrects live content and records an published moderator revision", async () => {
     await seedPublished();
     const before = await getExtension(db, "live-ext");
     expect(before?.published_at).not.toBeNull();
@@ -265,7 +266,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     expect(body.result).toMatchObject({
       id: expect.stringMatching(UUID_V7),
       identifier: "live-ext",
-      status: "approved"
+      status: "published"
     });
     expect(typeof body.result.revision_id).toBe("string");
     // No notification envelope on this route (api#251: history only).
@@ -280,7 +281,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     const revision = await getRevision(db, body.result.revision_id);
     expect(revision).toMatchObject({
       extension_id: expect.stringMatching(UUID_V7),
-      status: "approved",
+      status: "published",
       submitted_by: "mod-1",
       reviewer_id: "mod-1",
       review_note: "Fix truncated readme"
@@ -319,7 +320,7 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
       result: {
         id: expect.stringMatching(UUID_V7),
         identifier: "LIVE-ext",
-        status: "approved"
+        status: "published"
       }
     });
   });
@@ -354,13 +355,13 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     expect(res.status).toBe(200);
 
     // The owner's approval and the moderator's correction are both in
-    // history as approved revisions.
+    // history as published revisions.
     const revisions = await listRevisions(db);
     expect(
       revisions
         .filter((r) => r.extension_id === pending.id)
         .map((r) => r.status)
         .sort()
-    ).toEqual(["approved", "approved"]);
+    ).toEqual(["published", "published"]);
   });
 });

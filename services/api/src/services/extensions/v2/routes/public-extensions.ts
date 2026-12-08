@@ -15,7 +15,7 @@ import {
 import { ExtensionsDatabase, isValidExtensionCursor } from "../db/extensions";
 import { DeveloperProfilesDatabase } from "../db/developer-profiles";
 import { UsersDatabase } from "../db/users";
-import { getOptionalAuth, optionalAuth } from "../middleware";
+import { getOptionalAuth, getPublisher, optionalAuth } from "../middleware";
 import { ExtensionsV2App } from "./app";
 
 export function registerPublicExtensionsRoutes(app: ExtensionsV2App): void {
@@ -224,9 +224,9 @@ export function registerPublicExtensionsRoutes(app: ExtensionsV2App): void {
     path: "/extensions/{id}",
     tags: ["Extensions"],
     summary:
-      "Get an extension: published content anonymously, full owned record for its owner or a moderator",
+      "Get an extension: published content anonymously, full owned record for its owner, publisher or a moderator",
     security: [{ Bearer: [] }],
-    middleware: [optionalAuth()] as const,
+    middleware: [optionalAuth({ publisherRead: true })] as const,
     request: { params: IdParamSchema },
     responses: {
       200: {
@@ -234,9 +234,12 @@ export function registerPublicExtensionsRoutes(app: ExtensionsV2App): void {
           "application/json": { schema: ExtensionDetailResponseSchema }
         },
         description:
-          "Published projection for anonymous/unrelated callers, owned projection for the owner or a moderator"
+          "Published projection for anonymous/unrelated callers, owned projection for the owner, mapped publisher or a moderator"
       },
       401: errorResponse("Invalid bearer token"),
+      403: errorResponse(
+        "A current publisher mapping and extensions:push scope are required"
+      ),
       404: errorResponse("No extension with that id"),
       409: errorResponse("Oversized legacy content requires resubmission"),
       422: errorResponse("id param failed validation"),
@@ -249,6 +252,22 @@ export function registerPublicExtensionsRoutes(app: ExtensionsV2App): void {
     const auth = getOptionalAuth(c);
     const extDb = getExtensionsDb(c.env.DB_EXTENSIONS);
     const db = new ExtensionsDatabase(extDb);
+    const publisher = getPublisher(c);
+    if (publisher) {
+      const owned = await db.getOwned(id, publisher.clientId);
+      if (owned.error || !owned.data)
+        return c.json(
+          errorBody(owned.error, "Extension not found"),
+          statusFromContentReadError(owned.error?.code)
+        );
+      c.header("Vary", "Authorization");
+      c.header("Cache-Control", "private, no-store");
+      c.header(
+        "ETag",
+        `"${owned.data.extension.published_revision_id ?? "none"}"`
+      );
+      return c.json({ result: owned.data.extension }, 200);
+    }
 
     // Authorise with the light ownership probe, then fetch exactly one
     // heavy view: the owner/moderator read for privileged callers, the
@@ -292,6 +311,10 @@ export function registerPublicExtensionsRoutes(app: ExtensionsV2App): void {
               }
             } else {
               const res = c.json({ result: owned.data.extension }, 200);
+              res.headers.set(
+                "ETag",
+                `"${owned.data.extension.published_revision_id ?? "none"}"`
+              );
               res.headers.set("Vary", "Authorization");
               return res;
             }
@@ -313,6 +336,10 @@ export function registerPublicExtensionsRoutes(app: ExtensionsV2App): void {
               );
             }
             const res = c.json({ result: owned.data.extension }, 200);
+            res.headers.set(
+              "ETag",
+              `"${owned.data.extension.published_revision_id ?? "none"}"`
+            );
             res.headers.set("Vary", "Authorization");
             return res;
           }

@@ -18,11 +18,11 @@ export async function maintainExtensionResources(
     mode === "compact"
       ? await db.all<{ id: string }>(sql`
     SELECT r.id FROM extension_revisions r
-    WHERE r.status IN ('approved','rejected') AND r.compacted_at IS NULL
-      AND r.reviewed_at < datetime('now', ${`-${RETENTION_DAYS} days`})
+    WHERE r.status IN ('published','rejected') AND r.compacted_at IS NULL
+      AND COALESCE(r.published_at, r.reviewed_at) < datetime('now', ${`-${RETENTION_DAYS} days`})
       AND r.content_bytes <= ${MAX_CONTENT_BYTES}
       AND NOT EXISTS (SELECT 1 FROM extensions e WHERE e.published_revision_id=r.id)
-    ORDER BY r.reviewed_at, r.id LIMIT ${MAINTENANCE_BATCH_SIZE}
+    ORDER BY COALESCE(r.published_at, r.reviewed_at), r.id LIMIT ${MAINTENANCE_BATCH_SIZE}
   `)
       : [];
   let compacted = 0;
@@ -36,8 +36,8 @@ export async function maintainExtensionResources(
     const result = await db.run(sql`
       UPDATE extension_revisions SET content='{}', content_hash=${hash}, compacted_at=CURRENT_TIMESTAMP
       WHERE id=${id} AND content=${row.content} AND compacted_at IS NULL
-        AND status IN ('approved','rejected')
-        AND reviewed_at < datetime('now', ${`-${RETENTION_DAYS} days`})
+        AND status IN ('published','rejected')
+        AND COALESCE(published_at, reviewed_at) < datetime('now', ${`-${RETENTION_DAYS} days`})
         AND NOT EXISTS (SELECT 1 FROM extensions e WHERE e.published_revision_id=extension_revisions.id)
     `);
     compacted += result.meta?.changes ?? 0;
@@ -122,8 +122,8 @@ export async function inventoryExtensionRetention(
   }>(sql`
     SELECT COUNT(*) AS eligible_bodies, COALESCE(SUM(MAX(r.content_bytes - 2, 0)), 0) AS reclaimable_bytes
     FROM extension_revisions r
-    WHERE r.status IN ('approved','rejected') AND r.compacted_at IS NULL
-      AND r.reviewed_at < datetime('now', ${`-${RETENTION_DAYS} days`})
+    WHERE r.status IN ('published','rejected') AND r.compacted_at IS NULL
+      AND COALESCE(r.published_at, r.reviewed_at) < datetime('now', ${`-${RETENTION_DAYS} days`})
       AND r.content_bytes <= ${MAX_CONTENT_BYTES}
       AND NOT EXISTS (SELECT 1 FROM extensions e WHERE e.published_revision_id=r.id)
   `);

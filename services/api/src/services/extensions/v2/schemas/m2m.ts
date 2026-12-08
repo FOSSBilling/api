@@ -15,8 +15,8 @@ export const PublisherClientIdParamSchema = z.object({
 });
 
 // Moderators bind a machine client to one developer profile. can_publish
-// grants the auto-approval carve-out (the client may approve its own
-// developer's pending revisions); without it the client may only propose.
+// permits immediate updates to accepted extensions with extensions:publish;
+// initial approval always requires a moderator.
 export const PublisherRegisterSchema = z
   .object({
     developer_id: z.uuidv7(),

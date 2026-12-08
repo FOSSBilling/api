@@ -6,13 +6,14 @@ import {
   listPayload,
   setContentRetryAfter,
   statusFromContentCreateError,
-  statusFromContentWriteError,
+  statusFromRevisionWriteError,
   statusFromWriteErrorCode
 } from "./errors";
 import {
   paceContentAccount,
   requireActiveAuth,
   requireContentWrite,
+  requirePublicationPrecondition,
   getPublisher
 } from "../middleware";
 import { getExtensionsDb } from "../../../../lib/db";
@@ -33,16 +34,23 @@ import {
   ExtensionRevisionSchema,
   ExtensionRevisionSummarySchema,
   RevisionIdParamSchema,
-  RevisionHistoryQuerySchema
+  RevisionHistoryQuerySchema,
+  RevisionWriteHeadersSchema,
+  PendingRevisionWriteResponseSchema,
+  PublishedRevisionWriteResponseSchema
 } from "../schemas/revisions";
 import { DeveloperProfilesDatabase } from "../db/developer-profiles";
 import {
   ExtensionsDatabase,
   CreateExtensionAsPublisherInput
 } from "../db/extensions";
-import { ExtensionRevisionsDatabase } from "../db/revisions";
+import {
+  ExtensionRevisionsDatabase,
+  type RevisionWriteOutcome
+} from "../db/revisions";
 import { UsersDatabase } from "../db/users";
 import { revalidateExtensions } from "../revalidate";
+import { publicPackageAssetBase } from "../packages/store";
 import { ExtensionsV2App } from "./app";
 
 // Both history and detail authorize against current account/profile state;
@@ -66,14 +74,20 @@ async function revisionReadError(
   return null;
 }
 
-const AcceptedRevisionResultSchema = z.object({
-  identifier: z.string(),
-  revision_id: z.string(),
-  status: z.literal("pending")
-});
-const AcceptedRevisionSchema = z.object({
-  result: AcceptedRevisionResultSchema
-});
+function revisionWriteResponse(
+  c: Context<{ Bindings: CloudflareBindings }>,
+  outcome: RevisionWriteOutcome
+) {
+  const result = {
+    identifier: outcome.extensionIdentifier,
+    revision_id: outcome.revisionId
+  };
+  if (outcome.status === "published") {
+    revalidateExtensions(c);
+    return c.json({ result: { ...result, status: outcome.status } }, 200);
+  }
+  return c.json({ result: { ...result, status: outcome.status } }, 202);
+}
 
 export function registerOwnerExtensionsRoutes(app: ExtensionsV2App): void {
   const createRouteDefinition = createRoute({
@@ -93,7 +107,7 @@ export function registerOwnerExtensionsRoutes(app: ExtensionsV2App): void {
         content: {
           "application/json": {
             schema: z.object({
-              result: AcceptedRevisionResultSchema.extend({
+              result: PendingRevisionWriteResponseSchema.shape.result.extend({
                 id: z.uuidv7()
               })
             })
@@ -209,20 +223,38 @@ export function registerOwnerExtensionsRoutes(app: ExtensionsV2App): void {
     method: "put",
     path: "/extensions/{id}",
     tags: ["Extensions"],
-    summary: "Submit an edit to an extension the caller owns",
+    summary: "Update an extension; publish immediately after initial approval",
     security: [{ Bearer: [] }],
-    middleware: [requireContentWrite(), paceContentAccount()] as const,
+    middleware: [
+      requireContentWrite(),
+      requirePublicationPrecondition(),
+      paceContentAccount()
+    ] as const,
     request: {
       params: IdParamSchema,
+      headers: RevisionWriteHeadersSchema,
       body: {
         content: { "application/json": { schema: ExtensionUpdateSchema } }
       }
     },
     responses: {
-      202: {
-        content: { "application/json": { schema: AcceptedRevisionSchema } },
+      200: {
+        content: {
+          "application/json": { schema: PublishedRevisionWriteResponseSchema }
+        },
         description:
-          "Edit accepted as a pending revision. The published content is unchanged until a moderator approves it."
+          "Revision published immediately. A delisted extension stays hidden."
+      },
+      412: errorResponse(
+        "Published content changed; reload and rebuild the update"
+      ),
+      428: errorResponse("If-Match publication token required"),
+      202: {
+        content: {
+          "application/json": { schema: PendingRevisionWriteResponseSchema }
+        },
+        description:
+          "Pending initial review, or submitted by a machine without both publication grants."
       },
       ...authErrorResponses(),
       403: {
@@ -248,40 +280,41 @@ export function registerOwnerExtensionsRoutes(app: ExtensionsV2App): void {
     const auth = getAuth(c);
     const { id } = c.req.valid("param");
     const content = c.req.valid("json");
+    const match = c.req.valid("header")["if-match"];
+    const expectedPublishedRevisionId =
+      match === '"none"' ? null : match.slice(1, -1);
     const publisher = getPublisher(c);
     const db = new ExtensionRevisionsDatabase(
-      getExtensionsDb(c.env.DB_EXTENSIONS)
+      getExtensionsDb(c.env.DB_EXTENSIONS),
+      publicPackageAssetBase(c)
     );
     const { data, error } = publisher
-      ? await db.proposeAsPublisher({
+      ? await db.writeAsPublisher({
           extensionId: id,
           clientId: publisher.clientId,
           submittedBy: auth.userId,
           developerId: publisher.developerId,
-          content
+          canPublish:
+            publisher.canPublish &&
+            auth.scope === "m2m" &&
+            auth.scopes.includes("extensions:publish"),
+          content,
+          expectedPublishedRevisionId
         })
-      : await db.propose({
+      : await db.write({
           extensionId: id,
           callerId: auth.userId,
-          content
+          content,
+          expectedPublishedRevisionId
         });
     if (error || !data) {
       setContentRetryAfter(c, error?.code);
       return c.json(
         errorBody(error, "Unable to submit edit"),
-        statusFromContentWriteError(error?.code)
+        statusFromRevisionWriteError(error?.code)
       );
     }
-    return c.json(
-      {
-        result: {
-          identifier: data.identifier,
-          revision_id: data.id,
-          status: "pending" as const
-        }
-      },
-      202
-    );
+    return revisionWriteResponse(c, data);
   });
 
   const replacePendingRoute = createRoute({
@@ -292,18 +325,36 @@ export function registerOwnerExtensionsRoutes(app: ExtensionsV2App): void {
     description:
       "The active owner can replace publisher-created submissions. The replacement records the owner as submitter.",
     security: [{ Bearer: [] }],
-    middleware: [requireActiveAuth(), paceContentAccount()] as const,
+    middleware: [
+      requireActiveAuth(),
+      requirePublicationPrecondition(),
+      paceContentAccount()
+    ] as const,
     request: {
       params: RevisionIdParamSchema,
+      headers: RevisionWriteHeadersSchema,
       body: {
         content: { "application/json": { schema: ExtensionUpdateSchema } }
       }
     },
     responses: {
-      202: {
-        content: { "application/json": { schema: AcceptedRevisionSchema } },
+      200: {
+        content: {
+          "application/json": { schema: PublishedRevisionWriteResponseSchema }
+        },
         description:
-          "Replaced with a new pending revision ID. Published content and reviewed history are unchanged."
+          "Revision published immediately. A delisted extension stays hidden."
+      },
+      412: errorResponse(
+        "Published content changed; reload and rebuild the update"
+      ),
+      428: errorResponse("If-Match publication token required"),
+      202: {
+        content: {
+          "application/json": { schema: PendingRevisionWriteResponseSchema }
+        },
+        description:
+          "Pending proposal replaced; initial approval is still required."
       },
       ...authErrorResponses(),
       403: {
@@ -329,32 +380,28 @@ export function registerOwnerExtensionsRoutes(app: ExtensionsV2App): void {
     const auth = getAuth(c);
     const { id, revisionId } = c.req.valid("param");
     const content = c.req.valid("json");
+    const match = c.req.valid("header")["if-match"];
+    const expectedPublishedRevisionId =
+      match === '"none"' ? null : match.slice(1, -1);
     const db = new ExtensionRevisionsDatabase(
-      getExtensionsDb(c.env.DB_EXTENSIONS)
+      getExtensionsDb(c.env.DB_EXTENSIONS),
+      publicPackageAssetBase(c)
     );
     const { data, error } = await db.replacePending({
       extensionId: id,
       revisionId,
       callerId: auth.userId,
-      content
+      content,
+      expectedPublishedRevisionId
     });
     if (error || !data) {
       setContentRetryAfter(c, error?.code);
       return c.json(
         errorBody(error, "Unable to submit edit"),
-        statusFromContentWriteError(error?.code)
+        statusFromRevisionWriteError(error?.code)
       );
     }
-    return c.json(
-      {
-        result: {
-          identifier: data.identifier,
-          revision_id: data.id,
-          status: "pending" as const
-        }
-      },
-      202
-    );
+    return revisionWriteResponse(c, data);
   });
 
   const withdrawRoute = createRoute({

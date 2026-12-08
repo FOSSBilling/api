@@ -438,7 +438,7 @@ describe("Extensions API v2", () => {
       const approvedBody = (await approved.json()) as {
         result: { status: string };
       };
-      expect(approvedBody.result.status).toBe("approved");
+      expect(approvedBody.result.status).toBe("published");
 
       const stored = await getExtension(db, "new-ext");
       expect(stored?.published_at).not.toBeNull();
@@ -501,15 +501,7 @@ describe("Extensions API v2", () => {
       const { result } = (await edit.json()) as {
         result: { revision_id: string };
       };
-      expect(
-        (
-          await post(
-            reviewPath(first.id, result.revision_id, "approve"),
-            await authHeaders("mod-1"),
-            {}
-          )
-        ).status
-      ).toBe(200);
+      expect(edit.status).toBe(200);
 
       const afterEdit = await getExtension(db, first.id);
       expect(afterEdit?.published_at).toBe(afterFirst?.published_at);
@@ -729,17 +721,7 @@ describe("Extensions API v2", () => {
         await authHeaders("owner-1"),
         sampleContent()
       );
-      expect(edit.status).toBe(202);
-      const { result } = (await edit.json()) as {
-        result: { revision_id: string };
-      };
-
-      const approved = await post(
-        reviewPath("Existing-Ext", result.revision_id, "approve"),
-        await authHeaders("mod-1"),
-        {}
-      );
-      expect(approved.status).toBe(200);
+      expect(edit.status).toBe(200);
 
       expect(await countExtensions(db)).toBe(1);
       expect((await getExtension(db, "Existing-Ext"))?.name).toBe(
@@ -1794,7 +1776,7 @@ describe("Extensions API v2", () => {
         extension_identifier: "live-ext",
         developer_identifier: "new-developer",
         submitted_by: "user-1",
-        status: "approved",
+        status: "published",
         reviewer_id: "mod-1",
         content
       });
@@ -1816,7 +1798,7 @@ describe("Extensions API v2", () => {
       expect(res.headers.get("vary")).toBe("Authorization");
       await expect(res.json()).resolves.toEqual({
         result: {
-          revisions: { pending: 1, approved: 1, rejected: 1 },
+          revisions: { pending: 1, published: 1, rejected: 1 },
           extensions: { all: 3, published: 1, delisted: 1, unpublished: 1 }
         }
       });
