@@ -1,5 +1,5 @@
 import { v7 as uuidv7 } from "uuid";
-import { packageIconUrl, validatePackageContent } from "./packages";
+import { packageIconProjection, validatePackageContent } from "./packages";
 import { MAX_CONTENT_BYTES } from "../resource-limits";
 import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -332,7 +332,10 @@ export interface CreateExtensionAsPublisherInput {
 }
 
 export class ExtensionsDatabase {
-  constructor(private db: ExtensionsDb) {}
+  constructor(
+    private db: ExtensionsDb,
+    private publicAssetBase: string | null = null
+  ) {}
 
   async list(
     filters: ExtensionListFilters = {}
@@ -1150,10 +1153,11 @@ export class ExtensionsDatabase {
       // differ only in published_at handling and how the row is matched
       // (LOWER(identifier) here, because corrections must address legacy
       // differently-cased rows). Change the projection in both places together.
+      const icon = packageIconProjection(valid, this.publicAssetBase);
       const publishStmt = toD1Statement(this.db.$client, {
         sql: `UPDATE extensions
               SET type = ?, name = ?, description = ?, releases = ?, website = ?,
-                  license = ?, icon_url = ?, readme = ?, source = ?, version = ?,
+                  license = ?, icon_url = ${icon.sql}, readme = ?, source = ?, version = ?,
                   download_url = ?, manifest = ?,
                   published_revision_id = ?,
                   updated_at = CURRENT_TIMESTAMP
@@ -1165,7 +1169,7 @@ export class ExtensionsDatabase {
           JSON.stringify(valid.releases),
           valid.homepage_url ?? "",
           JSON.stringify(valid.license),
-          packageIconUrl(valid),
+          ...icon.params,
           valid.readme,
           JSON.stringify(valid.source),
           valid.version,

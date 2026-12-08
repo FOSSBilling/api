@@ -3,6 +3,24 @@ import { PackageError } from "@fossbilling/extension-packaging/errors";
 import type { Context } from "hono";
 import { b2ObjectStore } from "@fossbilling/extension-packaging/adapters/b2";
 import { getPlatform } from "../../../../lib/middleware";
+import { isLocalDevelopmentUrl } from "@fossbilling/extension-packaging/urls";
+
+export function publicPackageAssetBase(c: Context): string | null {
+  const platform = getPlatform(c);
+  if (!platform.getEnv("EXTENSION_ASSETS_S3_ENDPOINT")) return null;
+  const base = URL.parse(platform.getEnv("EXTENSION_ASSETS_PUBLIC_URL") ?? "");
+  if (
+    !base ||
+    (base.protocol !== "https:" &&
+      !isLocalDevelopmentUrl(base, platform.getEnv("ENVIRONMENT"))) ||
+    base.username ||
+    base.password ||
+    /[?#]/.test(base.href)
+  ) {
+    return null;
+  }
+  return base.href.replace(/\/+$/, "");
+}
 
 export function packageStore(c: Context, signal?: AbortSignal) {
   return configuredPackageStore((name) => getPlatform(c).getEnv(name), signal);

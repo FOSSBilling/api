@@ -450,30 +450,4 @@ export class PackageBuildDatabase implements PackageRepository {
       .bind(id, userId)
       .first<ArtifactRow>();
   }
-  async publishedIcon(identifier: string) {
-    return this.db
-      .prepare(
-        `SELECT e.published_revision_id, coalesce(i.svg_object_id,i.png_object_id) AS object_key
-      FROM extensions e
-      JOIN package_artifacts a ON a.download_url=e.download_url AND a.published_at IS NOT NULL
-      JOIN package_sources s ON s.id=a.source_id AND s.extension_identifier=lower(e.identifier)
-      JOIN package_icons i ON i.source_id=s.id
-      WHERE lower(e.identifier)=? AND e.published_at IS NOT NULL AND e.delisted_at IS NULL`
-      )
-      .bind(identifier)
-      .first<{ published_revision_id: string; object_key: string | null }>();
-  }
-  async updatePublishedIcon(
-    identifier: string,
-    revisionId: string,
-    url: string
-  ) {
-    const result = await this.db
-      .prepare(
-        "UPDATE extensions SET icon_url=? WHERE lower(identifier)=? AND published_revision_id=? AND delisted_at IS NULL AND icon_url IS NOT ?"
-      )
-      .bind(url, identifier, revisionId, url)
-      .run();
-    return Boolean(result.meta.changes);
-  }
 }

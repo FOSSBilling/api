@@ -162,6 +162,8 @@ afterEach(() => {
   ])
     Reflect.deleteProperty(env, `EXTENSION_PACKAGES_S3_${suffix}`);
   Object.assign(env, { EXTENSION_PACKAGES_MODE: "disabled" });
+  Reflect.deleteProperty(env, "EXTENSIONS_FRONTEND");
+  Reflect.deleteProperty(env, "EXTENSIONS_REVALIDATE_SECRET");
   // Assert outside the adapter's catch, including calls with injected failures.
   for (const request of requests) {
     const url = new URL(request.url);
@@ -1126,7 +1128,7 @@ describe("stored directory packages", () => {
     expect((await get(path, {})).status).toBe(404);
   });
 
-  it("serves convention icons with the same publication permissions as downloads", async () => {
+  it("publishes the package icon before the single cache purge", async () => {
     const artifact = await built(manifest(), await iconSource());
     const path = `${root}/packages/${artifact.id}/icon`;
     expect((await get(path, {})).status).toBe(404);
@@ -1157,12 +1159,22 @@ describe("stored directory packages", () => {
     b2.objects.delete(packageKey(object!.object_id));
     // Reading the icon must not depend on opening the ZIP.
     expect((await get(path, await authHeaders("owner"))).status).toBe(200);
-    expect((await approve(await submitted(artifact))).status).toBe(200);
-    expect((await get(path, {})).status).toBe(200);
-    const published = await getExtension(db, "package-demo");
-    expect(published?.icon_url).toBe(
+    const revision = await submitted(artifact);
+    const iconUrlsAtPurge: Array<string | null | undefined> = [];
+    const fetch = vi.fn(async () => {
+      iconUrlsAtPurge.push((await getExtension(db, "package-demo"))?.icon_url);
+      return new Response(null, { status: 204 });
+    });
+    Object.assign(env, {
+      EXTENSIONS_FRONTEND: { fetch },
+      EXTENSIONS_REVALIDATE_SECRET: "test-revalidate-secret"
+    });
+    expect((await approve(revision)).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(iconUrlsAtPurge).toEqual([
       `https://extensions-assets.fossbilling.net/${String(before!.svg_object_id)}`
-    );
+    ]);
+    expect((await get(path, {})).status).toBe(200);
     await db
       .prepare(
         "UPDATE extensions SET delisted_at=CURRENT_TIMESTAMP WHERE identifier='package-demo'"
@@ -1233,11 +1245,24 @@ describe("stored directory packages", () => {
 
   const iconSource = (format: "svg" | "png" = "svg") =>
     zip(undefined, manifest(), format);
+  it.each(["?", "#"])(
+    "keeps the package icon endpoint when the public asset base ends with %s",
+    async (delimiter) => {
+      const artifact = await built(manifest(), await iconSource());
+      const revision = await submitted(artifact);
+      env.EXTENSION_ASSETS_PUBLIC_URL += delimiter;
+      expect((await approve(revision)).status).toBe(200);
+      expect((await getExtension(db, "package-demo"))?.icon_url).toBe(
+        `${env.EXTENSION_PACKAGES_BASE_URL}/packages/${artifact.id}/icon`
+      );
+    }
+  );
   it("stores pending icons using the permanent draft UUID and publishes local asset URLs in development", async () => {
+    const assetBase =
+      "http://127.0.0.1:8787/cdn-cgi/local/r2/public/extension-assets-local";
     Object.assign(env, {
       ENVIRONMENT: "development",
-      EXTENSION_ASSETS_PUBLIC_URL:
-        "http://127.0.0.1:8787/cdn-cgi/local/r2/public/extension-assets-local"
+      EXTENSION_ASSETS_PUBLIC_URL: `${assetBase}///`
     });
     const artifact = await built(manifest(), await iconSource());
     const draft = (await getExtension(db, "package-demo"))!;
@@ -1285,9 +1310,7 @@ describe("stored directory packages", () => {
     expect((await approve(pending)).status).toBe(200);
     const published = (await getExtension(db, "package-demo"))!;
     expect(published.id).toBe(draft.id);
-    expect(published.icon_url).toBe(
-      `${env.EXTENSION_ASSETS_PUBLIC_URL}/${objectKey}`
-    );
+    expect(published.icon_url).toBe(`${assetBase}/${objectKey}`);
     expect(b2.calls).toHaveLength(callsBeforeApproval);
     const update = await put(
       `${root}/extensions/package-demo`,
