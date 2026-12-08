@@ -1,6 +1,18 @@
 import type { GitHubClientProvider } from "../../../../lib/github-app";
 import { v7 as uuidv7 } from "uuid";
-import { and, asc, desc, eq, gt, isNull, lt, or, sql, SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+  SQL
+} from "drizzle-orm";
 import { DatabaseResult } from "../../../../lib/interfaces";
 import { ExtensionsDb } from "../../../../lib/db";
 import { createCursorCodec } from "./cursor";
@@ -99,20 +111,29 @@ export class DeveloperProfilesDatabase {
   // getOwn() is the full profile projection and deliberately does not expose
   // ownership_epoch, which is an internal concurrency token rather than part
   // of the public contract.
-  async getOwnRef(
-    userId: string
-  ): Promise<DatabaseResult<{ id: string; ownershipEpoch: number } | null>> {
+  async getOwnRef(userId: string): Promise<
+    DatabaseResult<{
+      id: string;
+      ownershipEpoch: number;
+      avatarUrl: string | null;
+    } | null>
+  > {
     try {
       const [row] = await this.db
         .select({
           id: developers.id,
-          ownershipEpoch: developers.ownershipEpoch
+          ownershipEpoch: developers.ownershipEpoch,
+          avatarUrl: developers.avatarUrl
         })
         .from(developers)
         .where(eq(developers.ownerUserId, userId));
       return {
         data: row
-          ? { id: row.id, ownershipEpoch: Number(row.ownershipEpoch ?? 1) }
+          ? {
+              id: row.id,
+              ownershipEpoch: Number(row.ownershipEpoch ?? 1),
+              avatarUrl: row.avatarUrl ?? null
+            }
           : null,
         error: null
       };
@@ -134,6 +155,26 @@ export class DeveloperProfilesDatabase {
       return !!row && !!row.available;
     } catch {
       return false;
+    }
+  }
+
+  // Every stored avatar_url: the reference set for the orphan sweep.
+  // Errors propagate (never an empty list) — sweeping against a failed
+  // read would delete every live avatar.
+  async listAvatarUrls(): Promise<DatabaseResult<string[]>> {
+    try {
+      const rows = await this.db
+        .select({ avatarUrl: developers.avatarUrl })
+        .from(developers)
+        .where(isNotNull(developers.avatarUrl));
+      return {
+        data: rows
+          .map((row) => row.avatarUrl)
+          .filter((url): url is string => !!url),
+        error: null
+      };
+    } catch (error) {
+      return databaseError("listAvatarUrls", error);
     }
   }
 

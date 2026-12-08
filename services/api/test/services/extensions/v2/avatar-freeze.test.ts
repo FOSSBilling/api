@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  developerAssetKey,
   isDeveloperAssetUrl,
+  isOwnDeveloperAssetUrl,
   isTrustedAvatarUrl,
   normalizeTrustedAvatarUrl
 } from "../../../../src/services/extensions/v2/avatars/trust";
 import {
   classifyAvatarUrl,
-  freezeAvatar
+  freezeAvatar,
+  needsAvatarFreeze
 } from "../../../../src/services/extensions/v2/avatars/freeze";
 
 afterEach(() => {
@@ -61,6 +64,51 @@ describe("avatar trust table", () => {
     expect(isDeveloperAssetUrl(CDN.replace(".png", ".svg"))).toBe(true);
     expect(isDeveloperAssetUrl(`${CDN}?v=4`)).toBe(false);
   });
+
+  it("derives storage keys only from frozen CDN avatars", () => {
+    expect(developerAssetKey(CDN)).toBe(
+      "developers/019a0000-0000-7000-8000-000000000001/avatars/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png"
+    );
+    expect(developerAssetKey(`${GITHUB}?v=4`)).toBeUndefined();
+    expect(
+      developerAssetKey("https://talkieon.com/icon-512.png")
+    ).toBeUndefined();
+    expect(developerAssetKey("not a url")).toBeUndefined();
+  });
+
+  it("scopes frozen keys to the profile they were frozen for", () => {
+    const ownId = "019a0000-0000-7000-8000-000000000001";
+    const foreign =
+      "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e/avatars/abc.png";
+    // Guard the fixture itself: a malformed UUID would only exercise the
+    // invalid-input path and pass even if ownership checks were broken.
+    expect(isDeveloperAssetUrl(foreign)).toBe(true);
+    expect(isOwnDeveloperAssetUrl(CDN, ownId)).toBe(true);
+    expect(isOwnDeveloperAssetUrl(foreign, ownId)).toBe(false);
+    expect(isOwnDeveloperAssetUrl(`${GITHUB}?v=4`, ownId)).toBe(false);
+    expect(isOwnDeveloperAssetUrl("not a url", ownId)).toBe(false);
+  });
+});
+
+describe("needsAvatarFreeze", () => {
+  const ownId = "019a0000-0000-7000-8000-000000000001";
+  const foreign =
+    "https://extensions-assets.fossbilling.net/developers/7f3a9c2e-4b1d-4a5e-9c8f-2e6d4b8a0c1e/avatars/abc.png";
+
+  it("passes trusted and own-prefix CDN avatars, freezes the rest", () => {
+    expect(needsAvatarFreeze(`${GITHUB}?v=4`, ownId)).toBe(false);
+    expect(needsAvatarFreeze(CDN, ownId)).toBe(false);
+    // Foreign CDN keys are re-frozen into the writer's prefix, never adopted.
+    expect(needsAvatarFreeze(foreign, ownId)).toBe(true);
+    expect(needsAvatarFreeze("https://talkieon.com/icon-512.png", ownId)).toBe(
+      true
+    );
+    expect(needsAvatarFreeze(null, ownId)).toBe(false);
+    expect(needsAvatarFreeze("  ", ownId)).toBe(false);
+    // Creations own no prefix yet: every non-trusted URL freezes.
+    expect(needsAvatarFreeze(CDN, null)).toBe(true);
+    expect(needsAvatarFreeze(`${GITHUB}?v=4`, null)).toBe(false);
+  });
 });
 
 describe("classifyAvatarUrl", () => {
@@ -96,6 +144,8 @@ describe("freezeAvatar", () => {
     );
     const put = vi.fn().mockResolvedValue(undefined);
     const images = {
+      // AVIF output is ignored: nothing serves avatar AVIFs, so only the
+      // PNG is stored.
       prepare: vi.fn().mockResolvedValue([
         { format: "png", bytes: pngBytes() },
         { format: "avif", bytes: pngBytes() }
@@ -115,7 +165,11 @@ describe("freezeAvatar", () => {
       publicBase: "https://extensions-assets.fossbilling.net"
     });
     expect(outcome.status).toBe("frozen");
-    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenCalledOnce();
+    // Raster freezes request PNG only: nothing serves avatar AVIFs.
+    expect(images.prepare).toHaveBeenCalledWith(expect.any(Uint8Array), false, {
+      formats: ["png"]
+    });
     expect(String(put.mock.calls[0]?.[0])).toMatch(
       new RegExp(`^developers/${developerId}/avatars/[0-9a-f]{64}\\.png$`)
     );

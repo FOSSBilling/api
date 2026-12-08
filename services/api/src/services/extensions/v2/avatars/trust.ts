@@ -83,3 +83,30 @@ export function normalizeTrustedAvatarUrl(
 export function isTrustedAvatarUrl(source: string | null | undefined): boolean {
   return normalizeTrustedAvatarUrl(source) !== undefined;
 }
+
+// Storage key for a frozen avatar URL (e.g. `developers/<id>/avatars/<sha>.png`),
+// or undefined when the source is not a frozen developer asset. Used by
+// delete-on-replace and profile-delete cleanup to remove the exact
+// unreferenced object — never guess sibling keys (AVIF variants carry a
+// different checksum and are left to the orphan sweep).
+export function developerAssetKey(source: string): string | undefined {
+  try {
+    const url = new URL(source);
+    if (!isDeveloperAssetUrl(source)) return undefined;
+    return url.pathname.replace(/^\//, "");
+  } catch {
+    return undefined;
+  }
+}
+
+// Own-prefix check: frozen keys live under the profile they were frozen
+// for, so a stored CDN avatar must belong to the writing profile. Foreign
+// keys are re-frozen into the writer's own prefix instead of adopted —
+// sharing keys across profiles would break exact-key orphan cleanup.
+export function isOwnDeveloperAssetUrl(
+  source: string,
+  developerId: string
+): boolean {
+  const key = developerAssetKey(source);
+  return !!key && key.startsWith(`developers/${developerId}/avatars/`);
+}

@@ -27,7 +27,8 @@ export class CloudflarePackageImages implements PackageImageProcessor {
 
   async prepare(
     icon: Uint8Array<ArrayBuffer>,
-    isSvg: boolean
+    isSvg: boolean,
+    options?: { formats?: ("avif" | "png")[] }
   ): Promise<IconVariant[]> {
     if (isSvg) return prepareSvg(icon);
 
@@ -39,7 +40,7 @@ export class CloudflarePackageImages implements PackageImageProcessor {
         throw invalidIcon();
 
       const variants: IconVariant[] = [];
-      for (const format of ["avif", "png"] as const) {
+      for (const format of options?.formats ?? (["avif", "png"] as const)) {
         const mime = `image/${format}` as const;
         const output = await this.images
           .input(input.stream())
