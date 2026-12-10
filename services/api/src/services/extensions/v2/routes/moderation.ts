@@ -354,10 +354,18 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
       body: {
         content: {
           "application/json": {
-            schema: ExtensionUpdateSchema.extend({
-              correction_note: z.string().trim().min(1).max(2000)
-            })
-              .strict()
+            schema: z
+              .union([
+                ExtensionUpdateSchema.extend({
+                  correction_note: z.string().trim().min(1).max(2000)
+                }).strict(),
+                z
+                  .strictObject({
+                    readme: z.string().min(1).max(100_000),
+                    correction_note: z.string().trim().min(1).max(2000)
+                  })
+                  .openapi("LegacyReadmeCorrection")
+              ])
               .openapi("ModeratorCorrect")
           }
         }
@@ -387,7 +395,7 @@ export function registerModerationRoutes(app: ExtensionsV2App): void {
       ),
       428: errorResponse("If-Match publication token required"),
       409: errorResponse(
-        "Extension is unpublished or delisted, or an edit is already awaiting review"
+        "The extension is not eligible for this correction or already has a pending edit"
       ),
       400: errorResponse("Unable to read request body"),
       413: errorResponse("Raw request exceeds 512 KiB"),

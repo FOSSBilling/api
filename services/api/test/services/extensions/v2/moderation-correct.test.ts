@@ -322,6 +322,86 @@ describe("POST /extensions/{id}/moderator-correct (api#251)", () => {
     ).toHaveLength(0);
   });
 
+  it("corrects only the README of a legacy listing and preserves its published fields", async () => {
+    await seedPublished();
+    const releases = JSON.stringify(sampleContent().releases);
+    const icon = "https://example.com/legacy.svg";
+    await db
+      .prepare(
+        "UPDATE extensions SET releases = ?, icon_url = ? WHERE identifier = 'live-ext'"
+      )
+      .bind(releases, icon)
+      .run();
+    const before = (await getExtension(db, "live-ext"))!;
+    const headers = await publicationHeaders(
+      "live-ext",
+      await authHeaders("mod-1")
+    );
+    const correction = {
+      readme: "# Corrected",
+      correction_note: "Close the code fence"
+    };
+    const invalid = await post(PATH, headers, {
+      ...correction,
+      description: "Other edit"
+    });
+    expect(invalid.status).toBe(422);
+    expect(await countRevisions(db)).toBe(0);
+
+    const response = await post(PATH, headers, correction);
+    expect(response.status).toBe(200);
+    const after = (await getExtension(db, "live-ext"))!;
+    expect(after).toEqual({
+      ...before,
+      readme: correction.readme,
+      published_revision_id: expect.any(String),
+      published_bytes: expect.any(Number),
+      updated_at: expect.any(String)
+    });
+    const revision = (await getRevision(db, after.published_revision_id!))!;
+    expect(revision).toMatchObject({
+      publication_method: "moderator_correction",
+      review_note: correction.correction_note
+    });
+    expect(JSON.parse(revision.content)).toMatchObject({
+      readme: correction.readme,
+      icon_url: icon,
+      releases: sampleContent().releases
+    });
+
+    const stale = await post(PATH, headers, {
+      ...correction,
+      readme: "# Stale"
+    });
+    expect(stale.status).toBe(412);
+    expect((await getExtension(db, "live-ext"))?.readme).toBe(
+      correction.readme
+    );
+    expect(await countRevisions(db)).toBe(1);
+  });
+
+  it("rejects a README-only correction on a listing with a managed release", async () => {
+    await seedPublished();
+    await db
+      .prepare(
+        "UPDATE extensions SET releases = ? WHERE identifier = 'live-ext'"
+      )
+      .bind(
+        JSON.stringify([
+          { ...sampleContent().releases[0], artifact_id: crypto.randomUUID() }
+        ])
+      )
+      .run();
+    const response = await post(
+      PATH,
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
+      { readme: "# Corrected", correction_note: "Close the code fence" }
+    );
+    expect(response.status).toBe(409);
+    expect((await getExtension(db, "live-ext"))?.readme).toBe("old readme");
+    expect(await countRevisions(db)).toBe(0);
+  });
+
   it("matches identifiers case-insensitively and returns the canonical identifier", async () => {
     await insertUser(db, { id: "mod-1", is_moderator: 1 });
     await seedDeveloper("new-developer", "user-1");

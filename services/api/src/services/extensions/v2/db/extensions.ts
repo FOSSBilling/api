@@ -1109,14 +1109,15 @@ export class ExtensionsDatabase {
   async moderatorCorrect(
     id: string,
     moderatorId: string,
-    content: ExtensionContent,
+    content: ExtensionContent | Pick<ExtensionContent, "readme">,
     correctionNote: string,
     expectedPublishedRevisionId: string | null
   ): Promise<
     DatabaseResult<{ id: string; identifier: string; revisionId: string }>
   > {
-    const parsed = ExtensionContentSchema.safeParse(content);
-    if (!parsed.success) {
+    const parsed =
+      "releases" in content ? ExtensionContentSchema.safeParse(content) : null;
+    if (parsed && !parsed.success) {
       return {
         data: null,
         error: {
@@ -1125,18 +1126,67 @@ export class ExtensionsDatabase {
         }
       };
     }
-    const valid = parsed.data;
+    const valid = parsed?.data;
+    let snapshot: StoredExtensionContent;
+    if (valid) {
+      snapshot = valid;
+    } else {
+      const current = await this.getOwned(id);
+      if (current.error || !current.data)
+        return { data: null, error: current.error };
+      const {
+        published,
+        published_revision_id: currentRevisionId,
+        pending_revision: pending,
+        delisted
+      } = current.data.extension;
+      if (
+        !published ||
+        pending ||
+        delisted ||
+        currentRevisionId !== expectedPublishedRevisionId
+      )
+        return this.moderatorCorrectBlockedError(
+          id,
+          moderatorId,
+          expectedPublishedRevisionId
+        );
+      if (published.releases.some((release) => release.artifact_id))
+        return {
+          data: null,
+          error: {
+            code: "CONFLICT",
+            message:
+              "README-only corrections are for legacy listings without managed releases"
+          }
+        };
+      snapshot = { ...published, readme: content.readme };
+    }
+    const revisionContent = JSON.stringify(snapshot);
+    if (
+      !valid &&
+      new TextEncoder().encode(revisionContent).byteLength > MAX_CONTENT_BYTES
+    )
+      return {
+        data: null,
+        error: {
+          code: "CONFLICT",
+          message: "The corrected listing exceeds 256 KiB"
+        }
+      };
     const revisionId = crypto.randomUUID();
 
     let results;
     try {
-      const packageError = await validatePackageContent(
-        this.db.$client,
-        id,
-        undefined,
-        valid
-      );
-      if (packageError) return { data: null, error: packageError };
+      if (valid) {
+        const packageError = await validatePackageContent(
+          this.db.$client,
+          id,
+          undefined,
+          valid
+        );
+        if (packageError) return { data: null, error: packageError };
+      }
       const correctStmt = toD1Statement(this.db.$client, {
         sql: `INSERT INTO extension_revisions
                 (id, extension_id, developer_id, submitted_by, status, content,
@@ -1160,7 +1210,7 @@ export class ExtensionsDatabase {
         params: [
           revisionId,
           moderatorId,
-          JSON.stringify(valid),
+          revisionContent,
           moderatorId,
           correctionNote,
           id,
@@ -1169,12 +1219,24 @@ export class ExtensionsDatabase {
         ]
       });
 
-      const publishStmt = publishRevisionStatement(
-        this.db,
-        valid,
-        revisionId,
-        this.publicAssetBase
-      );
+      const publishStmt = valid
+        ? publishRevisionStatement(
+            this.db,
+            valid,
+            revisionId,
+            this.publicAssetBase
+          )
+        : toD1Statement(this.db.$client, {
+            // Preserve the original projection, including legacy icons and
+            // fields that would change if we republished a normalized snapshot.
+            sql: `UPDATE extensions
+                  SET readme = ?, published_revision_id = ?, updated_at = CURRENT_TIMESTAMP
+                  WHERE changes() = 1 AND id = (
+                    SELECT extension_id FROM extension_revisions
+                    WHERE id = ? AND status = 'published'
+                  )`,
+            params: [content.readme, revisionId, revisionId]
+          });
 
       results = await this.db.$client.batch<{
         extension_id: string;

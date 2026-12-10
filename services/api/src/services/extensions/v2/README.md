@@ -46,7 +46,7 @@ An extension exists from `POST /extensions`, not from approval. There is no sepa
 - `DELETE /extensions/{id}` withdraws an unpublished extension and releases its public identifier. Published extensions cannot be withdrawn by owners.
 - `POST /extensions/{id}/revisions/{revisionId}/approve` publishes. `reject` leaves published content untouched.
 - `POST /extensions/{id}/delist` (moderator-only) hides a published extension for cause without deleting content or history. `POST /extensions/{id}/relist` restores it. Both accept `?notify=false`.
-- `POST /extensions/{id}/moderator-correct` (moderator-only) fixes live extension content corruption without waiting for the author. Writes a published revision with `publication_method: moderator_correction`, leaves `published_at` and ownership untouched. Requires a published, listed extension with no pending revision (409 otherwise). No `?notify` option and no author email; the fix is recorded in revision history.
+- `POST /extensions/{id}/moderator-correct` (moderator-only) fixes live extension content corruption without waiting for the author. Legacy listings without managed releases accept just `readme` and `correction_note` to update the README while preserving the rest of the published listing. The existing full correction payload remains available. Both forms write a published revision with `publication_method: moderator_correction`, leave `published_at` and ownership untouched, and require a published, listed extension with no pending revision (409 otherwise). There is no `?notify` option or author email.
 
 An edit can change the display `name`, but cannot change the public `identifier` or move the extension to another developer. A user owns at most one developer profile, so no request body names one.
 
