@@ -169,8 +169,7 @@ export const ExtensionSchema = PublishedContentSchema.extend({
 
 export type Extension = z.infer<typeof ExtensionSchema>;
 
-// Extension cards omit the README, release history, and requirements map. Consumers can fetch those fields from GET /extensions/{id} when a
-// visitor opens an extension's detail page.
+// Cards omit the README, release history, and full requirements map.
 const ExtensionCardContentSchema = ExtensionContentSchema.omit({
   readme: true,
   releases: true,
@@ -193,7 +192,10 @@ const ExtensionCardContentSchema = ExtensionContentSchema.omit({
 export const ExtensionListItemSchema = ExtensionCardContentSchema.extend({
   id: z.uuidv7(),
   identifier: z.string(),
-  developer: PublicDeveloperSchema
+  developer: PublicDeveloperSchema,
+  fossbilling_requirement: ManifestRequirementsSchema.shape.fossbilling
+    .optional()
+    .describe("Declared FOSSBilling version constraint for the listed version")
 }).openapi("ExtensionListItem");
 
 export type ExtensionListItem = z.infer<typeof ExtensionListItemSchema>;

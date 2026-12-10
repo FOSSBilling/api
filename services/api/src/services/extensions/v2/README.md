@@ -139,6 +139,10 @@ Machine publications use `publication_method: machine_publish`, with no reviewer
 
 Provisioning spans both repos: create the client and its scopes/resource link in the auth service (see its operations README), then register the mapping here.
 
+## Directory cards
+
+Public `GET /extensions` cards include `fossbilling_requirement` when the listed version declares a FOSSBilling constraint. The value preserves the full declared range. PHP and module requirements are available on the detail endpoint.
+
 ## Public badges
 
 `GET /extensions/v2/extensions/{id}/badges/{type}` returns a public SVG. Types are `version` (latest release tag), `fossbilling` (that release's full `requires.fossbilling` string), and `license` (package license). Requirements are displayed unchanged, including upper bounds, exclusions, and compound ranges.

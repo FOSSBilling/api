@@ -30,7 +30,7 @@ import {
   Release,
   Repository
 } from "../schemas/extensions";
-import { Manifest } from "../schemas/manifest";
+import { Manifest, ManifestRequirementsSchema } from "../schemas/manifest";
 import { PublicDeveloper } from "../schemas/developers";
 
 export const MAX_PENDING_REVISIONS_PER_USER = 10;
@@ -149,6 +149,15 @@ const EXTENSION_LIST_COLUMNS = {
   id: extensions.id,
   identifier: extensions.identifier,
   ...CARD_CONTENT_COLUMNS,
+  // The published manifest already matches the version the card displays.
+  fossbillingRequirement: sql<string | null>`CASE
+    WHEN length(CAST(${extensions.manifest} AS BLOB)) <= ${MAX_CONTENT_BYTES}
+      AND json_valid(${extensions.manifest})
+    THEN CASE
+      WHEN json_type(${extensions.manifest}, '$.requires.fossbilling') = 'text'
+        AND length(json_extract(${extensions.manifest}, '$.requires.fossbilling')) <= 1000
+      THEN json_extract(${extensions.manifest}, '$.requires.fossbilling')
+    END END`,
   publishedBytes,
   ...DEVELOPER_COLUMNS
 };
@@ -281,7 +290,11 @@ interface PublishedRow extends DeveloperRow {
 type PublishedListRow = Omit<
   PublishedRow,
   "readme" | "releases" | "website" | "downloadUrl"
-> & { website: string | null; downloadUrl: string | null };
+> & {
+  website: string | null;
+  downloadUrl: string | null;
+  fossbillingRequirement: string | null;
+};
 
 export interface ExtensionListFilters {
   type?: string;
@@ -1520,7 +1533,11 @@ function parseListRow(row: PublishedListRow): ExtensionListItem {
     id: row.id,
     identifier: row.identifier,
     ...listContent(row, true),
-    developer: parseDeveloper(row)
+    developer: parseDeveloper(row),
+    fossbilling_requirement:
+      ManifestRequirementsSchema.shape.fossbilling.safeParse(
+        row.fossbillingRequirement
+      ).data
   };
 }
 
