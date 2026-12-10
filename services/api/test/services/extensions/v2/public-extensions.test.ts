@@ -44,8 +44,14 @@ describe("Extensions API v2", () => {
       }
     }
 
-    it("lists published extensions with the developer embedded", async () => {
+    it("lists published extensions with their developer and declared FOSSBilling range", async () => {
       await seedOwnedExtension();
+      await db
+        .prepare(
+          "UPDATE extensions SET manifest=json_set(manifest, '$.requires.fossbilling', ?)"
+        )
+        .bind(">=0.8.9 <0.9")
+        .run();
 
       const res = await get("/extensions/v2/extensions", {});
       expect(res.status).toBe(200);
@@ -60,6 +66,11 @@ describe("Extensions API v2", () => {
       expect(body.result[0].identifier).toBe("existing-ext");
       expect(body.result[0].developer.identifier).toBe("owner-developer");
       expect(body.result[0].developer.unclaimed).toBe(false);
+      expect(body.result[0]).toHaveProperty(
+        "fossbilling_requirement",
+        ">=0.8.9 <0.9"
+      );
+      expect(body.result[0]).not.toHaveProperty("requires");
       expect(body.result[0]).not.toHaveProperty("readme");
       expect(body.result[0]).not.toHaveProperty("releases");
       expect(res.headers.get("Cache-Control")).toContain("public");
@@ -68,6 +79,11 @@ describe("Extensions API v2", () => {
 
     it("marks unowned public developers as unclaimed", async () => {
       await seedExtensions(["legacy-extension"]);
+      await db
+        .prepare(
+          "UPDATE extensions SET manifest=json_remove(manifest, '$.requires.fossbilling')"
+        )
+        .run();
 
       const res = await get("/extensions/v2/extensions", {});
       expect(res.status).toBe(200);
@@ -75,6 +91,7 @@ describe("Extensions API v2", () => {
         result: Array<{ developer: { unclaimed: boolean } }>;
       };
       expect(body.result[0].developer.unclaimed).toBe(true);
+      expect(body.result[0]).not.toHaveProperty("fossbilling_requirement");
     });
 
     it("filters by type", async () => {
