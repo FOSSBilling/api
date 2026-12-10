@@ -8,7 +8,7 @@ import {
   MAINTENANCE_BATCH_SIZE
 } from "../resource-limits";
 
-// Pending, published and oversized legacy bodies are never compacted.
+// Pending bodies, the current published revision and oversized legacy bodies are never compacted.
 export async function maintainExtensionResources(
   db: ExtensionsDb,
   options: { mode?: string } = {}

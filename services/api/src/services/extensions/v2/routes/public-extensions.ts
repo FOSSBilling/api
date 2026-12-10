@@ -255,18 +255,20 @@ export function registerPublicExtensionsRoutes(app: ExtensionsV2App): void {
     const publisher = getPublisher(c);
     if (publisher) {
       const owned = await db.getOwned(id, publisher.clientId);
-      if (owned.error || !owned.data)
+      if (owned.error && owned.error.code !== "NOT_FOUND")
         return c.json(
           errorBody(owned.error, "Extension not found"),
           statusFromContentReadError(owned.error?.code)
         );
-      c.header("Vary", "Authorization");
-      c.header("Cache-Control", "private, no-store");
-      c.header(
-        "ETag",
-        `"${owned.data.extension.published_revision_id ?? "none"}"`
-      );
-      return c.json({ result: owned.data.extension }, 200);
+      if (owned.data) {
+        c.header("Vary", "Authorization");
+        c.header("Cache-Control", "private, no-store");
+        c.header(
+          "ETag",
+          `"${owned.data.extension.published_revision_id ?? "none"}"`
+        );
+        return c.json({ result: owned.data.extension }, 200);
+      }
     }
 
     // Authorise with the light ownership probe, then fetch exactly one

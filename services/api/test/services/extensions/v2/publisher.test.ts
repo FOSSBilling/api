@@ -501,6 +501,16 @@ describe("m2m self-service publication permissions", () => {
       identifier: "other",
       developer_identifier: "other-dev"
     });
+    const publicView = await get("/extensions/v2/extensions/other", headers);
+    expect(publicView.status).toBe(200);
+    expect(await publicView.json()).toEqual(
+      await (await get("/extensions/v2/extensions/other", {})).json()
+    );
+    await db
+      .prepare(
+        "UPDATE extensions SET delisted_at=CURRENT_TIMESTAMP WHERE identifier='other'"
+      )
+      .run();
     expect((await get("/extensions/v2/extensions/other", headers)).status).toBe(
       404
     );

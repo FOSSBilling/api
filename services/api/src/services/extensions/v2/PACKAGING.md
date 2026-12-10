@@ -88,7 +88,7 @@ The OpenAPI reference is available at `/extensions/v2/docs`.
   and are never publicly cached. Identical requests reuse queued/completed work.
 - `GET /extensions/v2/packages/{packageId}` returns the artifact metadata.
   `/download` serves its ZIP and `/icon` serves its prepared display image.
-  Before publication, only the authorized owner, mapped publisher and moderators have access. Delisting
+  Before publication, only the current owner and moderators have access. Delisting
   removes public access.
 - `POST /extensions/v2/packages/cleanup` lets moderators reclaim unreferenced
   object reservations older than one day.

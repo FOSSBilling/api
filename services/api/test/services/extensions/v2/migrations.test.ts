@@ -144,7 +144,7 @@ describe("Extensions D1 migrations", () => {
           JSON.stringify({ name: id, releases: [] }),
           reviewer,
           note,
-          status === "pending" ? null : "2026-01-01 00:00:00"
+          status === "pending" || id === "manual" ? null : "2026-01-01 00:00:00"
         );
       }
       db.exec(
@@ -189,7 +189,10 @@ describe("Extensions D1 migrations", () => {
                 ? "machine_publish"
                 : "legacy_unknown"
               : null,
-          published_at: row.status === "approved" ? row.reviewed_at : null
+          published_at:
+            row.status === "approved"
+              ? (row.reviewed_at ?? row.created_at)
+              : null
         }))
       );
       expect(
