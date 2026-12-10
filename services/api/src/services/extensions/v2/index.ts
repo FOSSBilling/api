@@ -18,7 +18,6 @@ import { registerModerationRoutes } from "./routes/moderation";
 import { registerM2mRoutes } from "./routes/m2m";
 import { registerAccountRoutes } from "./routes/account";
 import { registerRevisionRoutes } from "./routes/revisions";
-import { registerAvatarSweepRoutes } from "./routes/avatar-sweep";
 
 const extensionsV2 = new OpenAPIHono<{ Bindings: CloudflareBindings }>(
   openApiOptions
@@ -82,8 +81,6 @@ registerM2mRoutes(extensionsV2);
 registerRevisionRoutes(extensionsV2);
 registerPackageRoutes(extensionsV2);
 registerDeveloperProfileRoutes(extensionsV2);
-// Temporary: removed after the one-shot orphan sweep runs live.
-registerAvatarSweepRoutes(extensionsV2);
 
 // The document is deterministic once every route is registered, so build
 // it once per isolate on the first /docs request.

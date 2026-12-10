@@ -1,18 +1,6 @@
 import type { GitHubClientProvider } from "../../../../lib/github-app";
 import { v7 as uuidv7 } from "uuid";
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  isNotNull,
-  isNull,
-  lt,
-  or,
-  sql,
-  SQL
-} from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt, or, sql, SQL } from "drizzle-orm";
 import { DatabaseResult } from "../../../../lib/interfaces";
 import { ExtensionsDb } from "../../../../lib/db";
 import { createCursorCodec } from "./cursor";
@@ -155,26 +143,6 @@ export class DeveloperProfilesDatabase {
       return !!row && !!row.available;
     } catch {
       return false;
-    }
-  }
-
-  // Every stored avatar_url: the reference set for the orphan sweep.
-  // Errors propagate (never an empty list) — sweeping against a failed
-  // read would delete every live avatar.
-  async listAvatarUrls(): Promise<DatabaseResult<string[]>> {
-    try {
-      const rows = await this.db
-        .select({ avatarUrl: developers.avatarUrl })
-        .from(developers)
-        .where(isNotNull(developers.avatarUrl));
-      return {
-        data: rows
-          .map((row) => row.avatarUrl)
-          .filter((url): url is string => !!url),
-        error: null
-      };
-    } catch (error) {
-      return databaseError("listAvatarUrls", error);
     }
   }
 
