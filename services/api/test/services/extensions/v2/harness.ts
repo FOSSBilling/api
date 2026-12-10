@@ -216,6 +216,22 @@ export async function seedOwnedExtension(): Promise<void> {
   });
 }
 
+export async function publicationHeaders(
+  identifier: string,
+  headers: Record<string, string>
+): Promise<Record<string, string>> {
+  const row = await db
+    .prepare(
+      "SELECT published_revision_id FROM extensions WHERE lower(identifier)=lower(?)"
+    )
+    .bind(identifier)
+    .first<{ published_revision_id: string | null }>();
+  return {
+    ...headers,
+    "If-Match": `"${row?.published_revision_id ?? "none"}"`
+  };
+}
+
 export async function post(
   path: string,
   headers: Record<string, string>,

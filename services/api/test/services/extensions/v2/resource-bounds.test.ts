@@ -28,6 +28,7 @@ import { databaseError } from "../../../../src/services/extensions/v2/db/errors"
 import { ExtensionsDatabase } from "../../../../src/services/extensions/v2/db/extensions";
 import { wrapD1WithHook } from "./db-interceptor";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   db,
   authHeaders,
@@ -342,11 +343,11 @@ describe("Extension resource admission", () => {
       (
         await put(
           `/extensions/v2/extensions/${id}`,
-          await authHeaders("owner"),
+          await publicationHeaders(id, await authHeaders("owner")),
           sampleContent()
         )
       ).status
-    ).toBe(202);
+    ).toBe(200);
   });
   it("logs safe backend diagnostics without SQL or submitted content", () => {
     const error = Object.assign(
@@ -493,12 +494,12 @@ describe("Extension resource admission", () => {
           : operation === "edit"
             ? await put(
                 "/extensions/v2/extensions/live",
-                await authHeaders("owner"),
+                await publicationHeaders("live", await authHeaders("owner")),
                 sampleContent()
               )
             : await post(
                 "/extensions/v2/extensions/live/moderator-correct",
-                await authHeaders("mod"),
+                await publicationHeaders("live", await authHeaders("mod")),
                 { ...sampleContent(), correction_note: "Fix" }
               );
       expect(res.status).toBe(503);
@@ -521,7 +522,7 @@ describe("Extension resource admission", () => {
       ...Array.from({ length: 6 }, (_, i) => create(`concurrent-${i}`)),
       put(
         "/extensions/v2/extensions/live",
-        await authHeaders("owner"),
+        await publicationHeaders("live", await authHeaders("owner")),
         sampleContent()
       )
     ]);
@@ -848,9 +849,14 @@ describe("Bounded revision reads and maintenance", () => {
       result: { content_available: true }
     });
   });
-  it("compacts only old reviewed bodies, preserves published/pending records and remains idempotent", async () => {
+  it("compacts old decided bodies, including unreviewed publications, while protecting current and pending content", async () => {
     await owned();
-    for (const id of ["old", "published"]) await insertHistory(id, "approved");
+    for (const id of ["old", "published"]) await insertHistory(id, "published");
+    await db
+      .prepare(
+        "UPDATE extension_revisions SET reviewed_at=NULL,published_at='2000-01-01 00:00:00',publication_method='owner_update' WHERE id='old'"
+      )
+      .run();
     await db
       .prepare(
         "UPDATE extensions SET published_revision_id='published' WHERE identifier='live'"
@@ -897,6 +903,17 @@ describe("Bounded revision reads and maintenance", () => {
     ).join("");
     expect(old?.content_hash).toBe(expectedHash);
     expect(old?.compacted_at).toBeTruthy();
+    expect(
+      await db
+        .prepare(
+          "SELECT published_at,publication_method,reviewed_at FROM extension_revisions WHERE id='old'"
+        )
+        .first()
+    ).toEqual({
+      published_at: "2000-01-01 00:00:00",
+      publication_method: "owner_update",
+      reviewed_at: null
+    });
     for (const id of ["published", "pending", "recent"])
       expect(
         await db

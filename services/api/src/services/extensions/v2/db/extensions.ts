@@ -1,5 +1,5 @@
 import { v7 as uuidv7 } from "uuid";
-import { packageIconProjection, validatePackageContent } from "./packages";
+import { validatePackageContent } from "./packages";
 import { MAX_CONTENT_BYTES } from "../resource-limits";
 import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -15,6 +15,7 @@ import {
   moderatorActorError
 } from "./errors";
 import { toD1Statement } from "./batch";
+import { publishRevisionStatement } from "./publication";
 import { developerIsApproved } from "./developer-approval";
 import { createCursorCodec } from "./cursor";
 import {
@@ -29,7 +30,7 @@ import {
   Release,
   Repository
 } from "../schemas/extensions";
-import { Manifest, manifestMetadata } from "../schemas/manifest";
+import { Manifest } from "../schemas/manifest";
 import { PublicDeveloper } from "../schemas/developers";
 
 export const MAX_PENDING_REVISIONS_PER_USER = 10;
@@ -175,7 +176,7 @@ const REVIEWED_JOIN = eq(
   sql`(
     SELECT r.id FROM ${extensionRevisions} r
     WHERE r.extension_id = ${extensions.id}
-      AND r.status IN ('approved', 'rejected')
+      AND r.reviewed_at IS NOT NULL
     ORDER BY r.reviewed_at DESC, r.rowid DESC
     LIMIT 1
   )`
@@ -185,7 +186,9 @@ const REVIEW_COLUMNS = {
   pendingId: PENDING.id,
   pendingCreatedAt: PENDING.createdAt,
   reviewedId: REVIEWED.id,
-  reviewedStatus: REVIEWED.status,
+  reviewedStatus: sql<
+    "approved" | "rejected"
+  >`CASE WHEN ${REVIEWED.status} = 'published' THEN 'approved' ELSE 'rejected' END`,
   reviewedNote: sql<string | null>`substr(${REVIEWED.reviewNote}, 1, 2000)`,
   reviewedAt: REVIEWED.reviewedAt
 };
@@ -196,6 +199,7 @@ const OWNED_LIST_COLUMNS = {
   id: extensions.id,
   identifier: extensions.identifier,
   publishedAt: extensions.publishedAt,
+  publishedRevisionId: extensions.publishedRevisionId,
   delistedAt: extensions.delistedAt,
   delistReason: sql<string | null>`substr(${extensions.delistReason}, 1, 2000)`,
   createdAt: extensions.createdAt,
@@ -595,14 +599,28 @@ export class ExtensionsDatabase {
   // Returns the owner view plus the two ids a route needs to authorise the
   // caller, so a detail read is one query rather than a fetch-then-check.
   async getOwned(
-    id: string
+    id: string,
+    publisherClientId?: string
   ): Promise<
     DatabaseResult<{ extension: OwnedExtension; ownerUserId: string | null }>
   > {
     let rows: OwnedRow[];
     try {
       rows = await ownedQuery(this.db).where(
-        sql`LOWER(${extensions.identifier}) = LOWER(${id})`
+        and(
+          sql`LOWER(${extensions.identifier}) = LOWER(${id})`,
+          publisherClientId === undefined
+            ? undefined
+            : sql`EXISTS (
+          SELECT 1 FROM m2m_publisher_clients m
+          JOIN users owner ON owner.id = ${developers.ownerUserId}
+          JOIN users actor ON actor.id = 'm2m:' || m.client_id
+          WHERE m.client_id = ${publisherClientId} AND m.revoked_at IS NULL
+            AND m.developer_id = ${developers.id}
+            AND m.ownership_epoch = ${developers.ownershipEpoch}
+            AND owner.deleted_at IS NULL AND actor.deleted_at IS NULL
+        )`
+        )
       );
     } catch (error) {
       return databaseError("getOwned", error);
@@ -1083,7 +1101,7 @@ export class ExtensionsDatabase {
   // Moderator correction of live extension content (api#251): a truncated
   // readme or broken link the owner should not have to resubmit to fix. One
   // D1 batch() like approve(): the first statement inserts an
-  // already-approved revision row (submitted_by and reviewer both the
+  // already-published revision row (submitted_by and reviewer both the
   // moderator, ownership_epoch carried from the owner row), the second
   // publishes it gated on `changes() = 1`. published_at is left untouched
   // and ownership never written; guards on published, listed, no pending
@@ -1092,7 +1110,8 @@ export class ExtensionsDatabase {
     id: string,
     moderatorId: string,
     content: ExtensionContent,
-    correctionNote: string
+    correctionNote: string,
+    expectedPublishedRevisionId: string | null
   ): Promise<
     DatabaseResult<{ id: string; identifier: string; revisionId: string }>
   > {
@@ -1121,11 +1140,12 @@ export class ExtensionsDatabase {
       const correctStmt = toD1Statement(this.db.$client, {
         sql: `INSERT INTO extension_revisions
                 (id, extension_id, developer_id, submitted_by, status, content,
-                 reviewer_id, review_note, reviewed_at, ownership_epoch)
-              SELECT ?, e.id, e.developer_id, ?, 'approved', ?, ?, ?, CURRENT_TIMESTAMP, d.ownership_epoch
+                 reviewer_id, review_note, reviewed_at, ownership_epoch, publication_method, published_at)
+              SELECT ?, e.id, e.developer_id, ?, 'published', ?, ?, ?, CURRENT_TIMESTAMP, d.ownership_epoch, 'moderator_correction', CURRENT_TIMESTAMP
               FROM extensions e
               JOIN developers d ON d.id = e.developer_id
               WHERE LOWER(e.identifier) = LOWER(?)
+                AND e.published_revision_id IS ?
                 AND e.published_at IS NOT NULL
                 AND e.delisted_at IS NULL
                 AND NOT EXISTS (
@@ -1144,41 +1164,17 @@ export class ExtensionsDatabase {
           moderatorId,
           correctionNote,
           id,
+          expectedPublishedRevisionId,
           moderatorId
         ]
       });
 
-      // The UPDATE below is the column list publish shares with
-      // ExtensionRevisionsDatabase.approve() in db/revisions.ts; the two
-      // differ only in published_at handling and how the row is matched
-      // (LOWER(identifier) here, because corrections must address legacy
-      // differently-cased rows). Change the projection in both places together.
-      const icon = packageIconProjection(valid, this.publicAssetBase);
-      const publishStmt = toD1Statement(this.db.$client, {
-        sql: `UPDATE extensions
-              SET type = ?, name = ?, description = ?, releases = ?, website = ?,
-                  license = ?, icon_url = ${icon.sql}, readme = ?, source = ?, version = ?,
-                  download_url = ?, manifest = ?,
-                  published_revision_id = ?,
-                  updated_at = CURRENT_TIMESTAMP
-              WHERE changes() = 1 AND LOWER(identifier) = LOWER(?)`,
-        params: [
-          valid.type,
-          valid.name,
-          valid.description,
-          JSON.stringify(valid.releases),
-          valid.homepage_url ?? "",
-          JSON.stringify(valid.license),
-          ...icon.params,
-          valid.readme,
-          JSON.stringify(valid.source),
-          valid.version,
-          valid.download_url,
-          JSON.stringify(manifestMetadata(valid)),
-          revisionId,
-          id
-        ]
-      });
+      const publishStmt = publishRevisionStatement(
+        this.db,
+        valid,
+        revisionId,
+        this.publicAssetBase
+      );
 
       results = await this.db.$client.batch<{
         extension_id: string;
@@ -1190,7 +1186,11 @@ export class ExtensionsDatabase {
 
     const corrected = results[0].results[0];
     if (!corrected) {
-      return this.moderatorCorrectBlockedError(id, moderatorId);
+      return this.moderatorCorrectBlockedError(
+        id,
+        moderatorId,
+        expectedPublishedRevisionId
+      );
     }
 
     return {
@@ -1209,16 +1209,23 @@ export class ExtensionsDatabase {
   // demoted after requireModerator() ran fails the write and must be told so.
   private async moderatorCorrectBlockedError(
     id: string,
-    moderatorId: string
+    moderatorId: string,
+    expectedPublishedRevisionId: string | null
   ): Promise<DatabaseResult<never>> {
     const actorError = await moderatorActorError(this.db, moderatorId);
     if (actorError) return { data: null, error: actorError };
 
     let existing:
-      { publishedAt: string | null; delistedAt: string | null } | undefined;
+      | {
+          publishedAt: string | null;
+          delistedAt: string | null;
+          publishedRevisionId: string | null;
+        }
+      | undefined;
     try {
       [existing] = await this.db
         .select({
+          publishedRevisionId: extensions.publishedRevisionId,
           publishedAt: extensions.publishedAt,
           delistedAt: extensions.delistedAt
         })
@@ -1228,6 +1235,16 @@ export class ExtensionsDatabase {
       return databaseError("moderatorCorrect", error);
     }
     if (!existing) return notFound(id);
+    if (existing.publishedRevisionId !== expectedPublishedRevisionId) {
+      return {
+        data: null,
+        error: {
+          code: "PRECONDITION_FAILED",
+          message:
+            "Published content changed. Reload and rebuild the correction before retrying."
+        }
+      };
+    }
     if (!existing.publishedAt) {
       return {
         data: null,
@@ -1466,6 +1483,7 @@ function parseOwnedListRow(row: OwnedListRow): OwnedExtensionListItem {
     identifier: row.identifier,
     developer: parseDeveloper(row),
     published: row.publishedAt ? listContent(row, true) : null,
+    published_revision_id: row.publishedRevisionId,
     pending_revision:
       row.pendingId && row.pendingCreatedAt
         ? { id: row.pendingId, created_at: row.pendingCreatedAt }

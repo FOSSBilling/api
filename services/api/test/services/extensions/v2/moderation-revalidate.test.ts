@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { env } from "cloudflare:workers";
 import { listCacheKey } from "../../../../src/services/extensions/v1/list-cache";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   db,
   authHeaders,
@@ -205,7 +206,7 @@ describe("CDN cache revalidation on extension mutations", () => {
 
     const res = await post(
       "/extensions/v2/extensions/live-ext/moderator-correct",
-      await authHeaders("mod-1"),
+      await publicationHeaders("live-ext", await authHeaders("mod-1")),
       { ...sampleContent(), correction_note: "Fix truncated readme" }
     );
     expect(res.status).toBe(200);

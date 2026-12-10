@@ -17,6 +17,7 @@ import { registerOwnershipRoutes } from "./routes/ownership";
 import { registerModerationRoutes } from "./routes/moderation";
 import { registerM2mRoutes } from "./routes/m2m";
 import { registerAccountRoutes } from "./routes/account";
+import { ExtensionContentSchema } from "./schemas/extensions";
 import { registerRevisionRoutes } from "./routes/revisions";
 import { registerAvatarSweepRoutes } from "./routes/avatar-sweep";
 
@@ -56,6 +57,11 @@ extensionsV2.openAPIRegistry.registerComponent("securitySchemes", "Bearer", {
   type: "http",
   scheme: "bearer"
 });
+
+extensionsV2.openAPIRegistry.register(
+  "ExtensionContent",
+  ExtensionContentSchema
+);
 
 // Merged reads (GET /extensions, GET /extensions/{id}, GET /developers/{id})
 // use optional auth and are role-aware. Revision history stays nested as

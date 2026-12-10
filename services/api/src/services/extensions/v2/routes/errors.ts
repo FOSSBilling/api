@@ -122,3 +122,11 @@ export function statusFromContentCreateError(
   const status = statusFromContentWriteError(code);
   return status === 404 ? 500 : status;
 }
+
+export function statusFromRevisionWriteError(
+  code?: string
+): 403 | 404 | 409 | 412 | 429 | 500 | 503 {
+  return code === "PRECONDITION_FAILED"
+    ? 412
+    : statusFromContentWriteError(code);
+}

@@ -41,12 +41,12 @@ minimum needs manual correction. The API and Extensions site share
 An extension exists from `POST /extensions`, not from approval. There is no separate submission record.
 
 - `POST /extensions` creates the record and reserves its public identifier. It stays out of public listings until its first revision is approved.
-- `PUT /extensions/{id}` proposes an edit. Published content is unchanged until approval. One unreviewed revision per extension at a time.
+- `PUT /extensions/{id}` publishes owner updates immediately after initial acceptance (`200`, `status: published`). Never-published extensions and machines without both publication permissions create pending proposals (`202`, `status: pending`). At most one pending proposal per extension; resolve it or replace that exact proposal before a new write.
 - `PUT /extensions/{id}/revisions/{revisionId}` lets the active owner replace that pending revision; see [Editing a pending submission](#editing-a-pending-submission).
 - `DELETE /extensions/{id}` withdraws an unpublished extension and releases its public identifier. Published extensions cannot be withdrawn by owners.
 - `POST /extensions/{id}/revisions/{revisionId}/approve` publishes. `reject` leaves published content untouched.
 - `POST /extensions/{id}/delist` (moderator-only) hides a published extension for cause without deleting content or history. `POST /extensions/{id}/relist` restores it. Both accept `?notify=false`.
-- `POST /extensions/{id}/moderator-correct` (moderator-only) fixes live extension content corruption without waiting for the author. Writes an already-approved revision, leaves `published_at` and ownership untouched. Requires a published, listed extension with no pending revision (409 otherwise). No `?notify` option and no author email; the fix is recorded in revision history.
+- `POST /extensions/{id}/moderator-correct` (moderator-only) fixes live extension content corruption without waiting for the author. Writes a published revision with `publication_method: moderator_correction`, leaves `published_at` and ownership untouched. Requires a published, listed extension with no pending revision (409 otherwise). No `?notify` option and no author email; the fix is recorded in revision history.
 
 An edit can change the display `name`, but cannot change the public `identifier` or move the extension to another developer. A user owns at most one developer profile, so no request body names one.
 
@@ -54,13 +54,19 @@ An edit can change the display `name`, but cannot change the public `identifier`
 
 `PUT /extensions/{id}/revisions/{revisionId}` replaces pending content using the same body as `PUT /extensions/{id}`. Only an active human owner can call it, including for publisher-created submissions. The replacement records that owner as `submitted_by` and counts toward their pending-revision and write limits.
 
-The response is `202` with a new `revision_id` and the extension's canonical `identifier` casing. The supplied revision must still be pending at the current ownership epoch. A stale or reviewed revision returns `409`; refresh before retrying.
+The replacement has a new `revision_id` and the canonical `identifier`. It publishes immediately for an accepted extension (`200`, `status: published`); a never-published extension stays pending (`202`, `status: pending`). The supplied revision must still be pending at the current ownership epoch. A stale or reviewed revision returns `409`; a changed publication token returns `412`.
 
-Deletion and insertion run in one transaction: a failed write keeps the original pending revision. The new ID prevents stale edits or moderator decisions from applying to the replacement. Published content and reviewed history stay unchanged.
+Deletion and insertion run in one transaction: a failed write keeps the original pending revision. The new ID prevents stale edits or moderator decisions from applying to the replacement. Decided history remains intact; accepted owner replacements update published content in the same transaction.
+
+### Publication preconditions
+
+Both content `PUT` routes and `POST /extensions/{id}/moderator-correct` require `If-Match` from the same owned detail read used to construct the update. Use the quoted `published_revision_id`, or `"none"` when that field is null. Owned detail also returns this value as `ETag`. The API checks it atomically with the revision write and publication. Missing headers return `428`, malformed tokens `422`, and changed published content `412 PRECONDITION_FAILED`, with no write. On `412`, reload and merge the content before rebuilding the request; never retry a stale payload with a new token.
+
+`published_at` on an extension remains its first acceptance time. Updates preserve delisting, ownership, package/version locks, write limits and revision history. Immediate publications do not send moderator decision emails.
 
 ## Reads
 
-`GET /extensions/{id}` and `GET /developers/{id}` are role-aware: anonymous callers get the published projection; owners and moderators get the full object. For extensions, 404 hides drafts and delisted rows.
+`GET /extensions/{id}` and `GET /developers/{id}` are role-aware: anonymous callers get the published projection; owners and moderators get the full object. For anonymous extension reads, 404 hides drafts and delisted rows. Registered publishers with `extensions:push` get the owned projection only for their mapped developer, including hidden content; these responses are private and uncached.
 
 `GET /extensions?scope=` selects the projection:
 
@@ -75,7 +81,7 @@ Owner/moderator extension reads return four independent fields, not a derived st
 | `null`      | set                | `null`        | Awaiting first review               |
 | `null`      | set                | rejected      | Rejected, already resubmitted       |
 | `null`      | `null`             | rejected      | Rejected; edit and resubmit         |
-| set         | `null`             | approved      | Live, no unreviewed edit            |
+| set         | `null`             | either        | Accepted; last review is historical |
 | set         | `null`             | `null`        | Live, adopted from pre-v2 directory |
 | set         | set                | either        | Live, edit awaiting review          |
 
@@ -124,11 +130,12 @@ JWT (`typ: at+jwt`, EdDSA) locally against the issuer's JWKS. Issuer-side
 revocation takes effect when the token expires, within 10 minutes.
 [Worker configuration](../../../../README.md#environment-variables)
 
-Two scopes gate the machine surface: `extensions:push` covers `POST /extensions`, `PUT /extensions/{id}`, and package uploads through `POST /package-uploads` and `POST /packages`; `extensions:publish` additionally covers approving a pending revision on the mapped developer's own extension — the one carve-out from moderator-only approval. Machine tokens are answered 403 on account, moderator, and ownership routes; on public reads they are served the anonymous projection. Bindings are bound to the developer's ownership epoch at registration, so an ownership transfer goes stale and a moderator must re-register before the client writes again.
+`extensions:push` permits owned extension detail reads, `POST /extensions`, `PUT /extensions/{id}` and package preparation. Immediate updates to accepted extensions additionally require **both** token scope `extensions:publish` and local binding `can_publish: true`. Without either publication permission, writes remain pending. First publication always requires a moderator, even with both grants. Machine tokens cannot approve/reject revisions, replace pending revisions, delist/relist or use account and ownership routes. Other public reads retain their anonymous projection.
 
+Bindings are tied to the developer's ownership epoch. Transfers make them stale; a moderator must re-register the client. Each content read/write rechecks the mapping, active owner and epoch. Publication also rechecks `can_publish` atomically.
 A moderator registers a client with `PUT /m2m/clients/{client_id}` (`developer_id`, `can_publish`) and lists bindings with `GET /m2m/clients`. Deleting the binding with `DELETE /m2m/clients/{client_id}` blocks the client's next write. Each binding has an internal `m2m:<client_id>` user for revision attribution.
 
-Machine auto-approvals carry `[auto publisher=<client_id>]` in `review_note`. Write limits apply per client and per developer.
+Machine publications use `publication_method: machine_publish`, with no reviewer or review timestamp. Write limits apply per client and per developer.
 
 Provisioning spans both repos: create the client and its scopes/resource link in the auth service (see its operations README), then register the mapping here.
 
@@ -178,14 +185,17 @@ Profile approval binds to the reviewed revision: owner/moderator reads include `
 
 ## Revisions and retention
 
+Revision status is `pending`, `published` or `rejected`. Published revisions carry `published_at` and `publication_method` (`moderator_review`, `moderator_correction`, `owner_update`, `machine_publish`, or `legacy_unknown`). `reviewer_id`, `reviewed_at` and `review_note` describe moderator decisions separately. `last_review` remains the latest actual moderation outcome (`approved` or `rejected`), even after a later self-service publication; it is not the current extension status.
+
 `GET /revisions` and `GET /extensions/{id}/revisions` return summaries (`name`, `version`, `description`, decision metadata, `content_bytes`, `content_available`, `content_hash`, `compacted_at`), never content bodies. Fetch `GET /extensions/{id}/revisions/{revisionId}` for full content (owner/moderator). A compacted revision returns `content: null` with its hash and timestamp. Oversized legacy bodies return `409 CONTENT_UNAVAILABLE`; their summaries report `content_available: false`.
 
-Scheduled maintenance runs hourly, handling at most 20 bodies and 500 expired ledger rows per run. Retention defaults to `dry-run` (report only); only `EXTENSIONS_RETENTION_MODE=compact` compacts reviewed bodies older than 180 days to `{}`. Pending bodies and the published revision are always protected. Inventory totals are logged after each run. `db/resource-inventory.sql` is a manual read-only reconciliation query.
+Scheduled maintenance runs hourly, handling at most 20 bodies and 500 expired ledger rows per run. Retention defaults to `dry-run` (report only); only `EXTENSIONS_RETENTION_MODE=compact` compacts decided bodies older than 180 days (using publication time, or review time for rejections) to `{}`. Pending bodies and the published revision are always protected. Inventory totals are logged after each run. `db/resource-inventory.sql` is a manual read-only reconciliation query.
 
 ## Database
 
 Uses D1 binding `DB_EXTENSIONS`, shared with v1 (read-only there). This service owns the schema. Apply migrations only from this repository with `npm run db:migrate:extensions-v2:local` / `:remote`.
 
+- `0038`: adopts self-service publication for all existing published extensions, maps historical `approved` revisions to `published`, preserves bodies/rowids/accounting/triggers, and adds separate publication metadata. Known machine auto-approvals retain their note but no longer appear as moderator reviews; other historical publications use `legacy_unknown`. Apply this migration and deploy the API before deploying the matching site and publisher. Both callers require the new owned projection and conditional PUT contract.
 - `0020`: guard check; fails if an adopted developer id shadows a static route (`me`/`claims`/`unapproved`).
 - `0021`: rebuilds `extensions`, replaces `extension_submissions` with `extension_revisions`. Ordering is load-bearing (never drop a table with children); covered by `migrations.test.ts`. Refuses unmigratable data with named checks:
 

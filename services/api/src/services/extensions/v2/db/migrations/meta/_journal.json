@@ -169,6 +169,13 @@
       "when": 1795222242842,
       "tag": "0037_github_package_import",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796739619018,
+      "tag": "0038_self_service_publication",
+      "breakpoints": true
     }
   ]
 }

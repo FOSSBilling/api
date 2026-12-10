@@ -83,7 +83,8 @@ export type ExtensionContent = z.infer<typeof ExtensionContentSchema>;
 // strict schema before anything reaches the extension directory.
 // SQLite length() counts Unicode code points. Use the same bound for legacy
 // reads, with a 200-code-unit ceiling so supplementary characters still fit.
-const StoredReleaseSchema = ReleaseSchema.extend({
+const StoredReleaseSchema = z.object({
+  ...ReleaseSchema.shape,
   requires: ManifestRequirementsSchema.optional(),
   min_fossbilling_version: z.string().min(1).max(100).optional(),
   tag: z
@@ -148,7 +149,8 @@ export const ExtensionUpdateSchema = ExtensionContentSchema.strict()
 
 // Published reads also cover pre-manifest rows, whose display fields and
 // icon URLs may predate the current input constraints.
-const PublishedContentSchema = ExtensionContentSchema.extend({
+const PublishedContentSchema = z.object({
+  ...ExtensionContentSchema.shape,
   name: z.string().min(1).max(120),
   description: z.string().min(1).max(4000),
   version: z.string().min(1).max(100),
@@ -203,8 +205,9 @@ export type ExtensionListItem = z.infer<typeof ExtensionListItemSchema>;
 // someone looks at what is actually there rather than at an idealised copy.
 // This can only ever describe a pre-v2 row - approve() requires a release
 // before anything reaches the extension directory through v2.
-const PublishedExtensionContentSchema = PublishedContentSchema.extend({
-  releases: z.array(StoredReleaseSchema).max(100)
+const PublishedExtensionContentSchema = z.object({
+  ...PublishedContentSchema.shape,
+  releases: z.array(ReleaseSchema).max(100)
 });
 
 // The most recent decision, kept alongside a later pending revision so the
@@ -247,9 +250,10 @@ export const OwnedExtensionListItemSchema = z
     identifier: z.string(),
     developer: PublicDeveloperSchema,
     published: ExtensionCardContentSchema.nullable(),
-    pending_revision: PendingRevisionRefSchema.nullable(),
-    last_review: RevisionReviewSchema.nullable(),
-    delisted: DelistedInfoSchema.nullable(),
+    published_revision_id: z.uuid().nullable(),
+    pending_revision: z.union([PendingRevisionRefSchema, z.null()]),
+    last_review: z.union([RevisionReviewSchema, z.null()]),
+    delisted: z.union([DelistedInfoSchema, z.null()]),
     created_at: z.string(),
     updated_at: z.string()
   })
@@ -261,12 +265,18 @@ export type OwnedExtensionListItem = z.infer<
 
 // The detail view carries the full content on both sides, so an owner can
 // render a published-vs-pending diff from one request.
-export const OwnedExtensionSchema = OwnedExtensionListItemSchema.extend({
-  published: PublishedExtensionContentSchema.nullable(),
-  pending_revision: PendingRevisionRefSchema.extend({
-    content: StoredExtensionContentSchema
-  }).nullable()
-}).openapi("OwnedExtension");
+export const OwnedExtensionSchema = z
+  .object({
+    ...OwnedExtensionListItemSchema.shape,
+    published: PublishedExtensionContentSchema.nullable(),
+    pending_revision: z
+      .object({
+        ...PendingRevisionRefSchema.shape,
+        content: StoredExtensionContentSchema
+      })
+      .nullable()
+  })
+  .openapi("OwnedExtension");
 
 export type OwnedExtension = z.infer<typeof OwnedExtensionSchema>;
 

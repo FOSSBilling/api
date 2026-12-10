@@ -2,9 +2,45 @@ import { z } from "@hono/zod-openapi";
 import { cursorPaginationFields } from "./common";
 import { StoredExtensionContentSchema } from "./extensions";
 
-export const RevisionStatusSchema = z.enum(["pending", "approved", "rejected"]);
+export const RevisionStatusSchema = z.enum([
+  "pending",
+  "published",
+  "rejected"
+]);
 
 export type RevisionStatus = z.infer<typeof RevisionStatusSchema>;
+
+const RevisionWriteResultSchema = z.object({
+  identifier: z.string(),
+  revision_id: z.string()
+});
+
+export const PendingRevisionWriteResponseSchema = z
+  .object({
+    result: RevisionWriteResultSchema.extend({ status: z.literal("pending") })
+  })
+  .openapi("PendingRevisionWriteResponse");
+
+export const PublishedRevisionWriteResponseSchema = z
+  .object({
+    result: RevisionWriteResultSchema.extend({ status: z.literal("published") })
+  })
+  .openapi("PublishedRevisionWriteResponse");
+
+// A strong If-Match token names the published revision observed by the caller.
+// "none" is the explicit token for an extension with no published revision.
+export const RevisionWriteHeadersSchema = z.object({
+  "if-match": z
+    .string()
+    .regex(
+      /^"(?:none|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$/
+    )
+    .openapi({
+      param: { name: "if-match", in: "header" },
+      description:
+        'Required strong publication token: quoted published_revision_id, or "none" when null.'
+    })
+});
 
 // A proposed version of one extension's content. No developer fields: that is
 // fixed by the extension, and developer edits go through PUT /developers/me.
@@ -16,7 +52,7 @@ export const ExtensionRevisionSchema = z
     developer_id: z.string(),
     submitted_by: z.string(),
     status: RevisionStatusSchema,
-    content: StoredExtensionContentSchema.nullable(),
+    content: z.union([StoredExtensionContentSchema, z.null()]),
     name: z.string().max(120).nullable(),
     version: z.string().max(100).nullable(),
     description: z.string().max(4000).nullable(),
@@ -27,7 +63,17 @@ export const ExtensionRevisionSchema = z
     reviewer_id: z.string().nullable(),
     review_note: z.string().nullable(),
     created_at: z.string(),
-    reviewed_at: z.string().nullable()
+    reviewed_at: z.string().nullable(),
+    published_at: z.string().nullable(),
+    publication_method: z
+      .enum([
+        "moderator_review",
+        "moderator_correction",
+        "owner_update",
+        "machine_publish",
+        "legacy_unknown"
+      ])
+      .nullable()
   })
   .openapi("ExtensionRevision");
 

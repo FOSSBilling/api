@@ -66,6 +66,8 @@ export interface RevisionRow {
   review_note: string | null;
   created_at: string;
   reviewed_at: string | null;
+  published_at: string | null;
+  publication_method: string | null;
   ownership_epoch: number;
 }
 
@@ -374,8 +376,8 @@ export async function insertRevision(
     .prepare(
       `INSERT INTO extension_revisions
          (id, extension_id, developer_id, submitted_by, status, content,
-          reviewer_id, review_note, created_at, reviewed_at, ownership_epoch)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          reviewer_id, review_note, created_at, reviewed_at, ownership_epoch, published_at, publication_method)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       row.id,
@@ -388,7 +390,9 @@ export async function insertRevision(
       row.review_note ?? null,
       row.created_at ?? new Date().toISOString(),
       row.reviewed_at ?? null,
-      row.ownership_epoch ?? 1
+      row.ownership_epoch ?? 1,
+      row.published_at ?? null,
+      row.publication_method ?? null
     )
     .run();
 }

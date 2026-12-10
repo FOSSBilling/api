@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  publicationHeaders,
   setupExtensionsV2Tests,
   seedDeveloper,
   authHeaders,
@@ -75,22 +76,10 @@ describe("manifest v1 publishing", () => {
     };
     const edit = await put(
       "/extensions/v2/extensions/my_module",
-      await authHeaders("user-1"),
+      await publicationHeaders("my_module", await authHeaders("user-1")),
       updated
     );
-    expect(edit.status).toBe(202);
-    const { result: revision } = (await edit.json()) as {
-      result: { revision_id: string };
-    };
-    expect(
-      (
-        await post(
-          `/extensions/v2/extensions/my_module/revisions/${revision.revision_id}/approve`,
-          await authHeaders("moderator"),
-          {}
-        )
-      ).status
-    ).toBe(200);
+    expect(edit.status).toBe(200);
     await expect(
       (await get("/extensions/v2/extensions/my_module", {})).json()
     ).resolves.toMatchObject({
@@ -205,11 +194,11 @@ describe("manifest v1 publishing", () => {
       (
         await put(
           `/extensions/v2/extensions/${id}`,
-          await authHeaders("user-1"),
+          await publicationHeaders(id, await authHeaders("user-1")),
           sampleContent()
         )
       ).status
-    ).toBe(202);
+    ).toBe(200);
   });
 
   it("accepts an omitted homepage and rejects old fields and unsafe package paths", async () => {

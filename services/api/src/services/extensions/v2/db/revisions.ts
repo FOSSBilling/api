@@ -1,5 +1,4 @@
-import { packageIconProjection, validatePackageContent } from "./packages";
-import { manifestMetadata } from "../schemas/manifest";
+import { validatePackageContent } from "./packages";
 import { MAX_CONTENT_BYTES } from "../resource-limits";
 import { and, asc, desc, eq, gt, lt, or, sql, SQL } from "drizzle-orm";
 import { DatabaseError, DatabaseResult } from "../../../../lib/interfaces";
@@ -12,6 +11,8 @@ import {
   moderatorActorError
 } from "./errors";
 import { toD1Statement } from "./batch";
+import { publishRevisionStatement } from "./publication";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { createCursorCodec } from "./cursor";
 import {
   MAX_PENDING_REVISIONS_PER_USER,
@@ -33,6 +34,13 @@ export interface RevisionPage {
   items: ExtensionRevisionSummary[];
   nextCursor: string | null;
   hasMore: boolean;
+}
+
+export interface RevisionWriteOutcome {
+  extensionId: string;
+  extensionIdentifier: string;
+  revisionId: string;
+  status: Exclude<RevisionStatus, "rejected">;
 }
 
 interface StoredRevision extends ExtensionRevision {
@@ -68,6 +76,8 @@ interface RevisionRow {
   reviewNote: string | null;
   createdAt: string;
   reviewedAt: string | null;
+  publishedAt: string | null;
+  publicationMethod: string | null;
   ownershipEpoch: number;
 }
 
@@ -106,6 +116,8 @@ const REVISION_COLUMNS = {
   >`substr(${extensionRevisions.reviewNote}, 1, 2000)`,
   createdAt: extensionRevisions.createdAt,
   reviewedAt: extensionRevisions.reviewedAt,
+  publishedAt: extensionRevisions.publishedAt,
+  publicationMethod: extensionRevisions.publicationMethod,
   ownershipEpoch: extensionRevisions.ownershipEpoch
 };
 
@@ -123,6 +135,9 @@ function parseSummaryRow(row: SummaryRow): ExtensionRevisionSummary {
     review_note: row.reviewNote,
     created_at: row.createdAt,
     reviewed_at: row.reviewedAt,
+    published_at: row.publishedAt,
+    publication_method:
+      row.publicationMethod as ExtensionRevision["publication_method"],
     name: row.name,
     version: row.version,
     description: row.description,
@@ -142,162 +157,196 @@ export class ExtensionRevisionsDatabase {
     private publicAssetBase: string | null = null
   ) {}
 
-  // Proposes an edit to an existing extension. Ownership is resolved inside
-  // the insert rather than by a preceding SELECT: the extension names its
-  // developer and the developer names its owner, so one statement can assert
-  // "the caller still owns this extension" atomically with the write.
-  async propose(input: {
+  // Publication eligibility is decided inside the insert, never from an
+  // earlier read. The following projection update is in the same D1 batch.
+  async write(input: {
     extensionId: string;
     callerId: string;
     content: ExtensionContent;
-  }): Promise<DatabaseResult<{ id: string; identifier: string }>> {
-    const id = crypto.randomUUID();
+    expectedPublishedRevisionId: string | null;
+  }): Promise<DatabaseResult<RevisionWriteOutcome>> {
+    return this.writeRevision(input);
+  }
 
-    let result;
+  async writeAsPublisher(input: {
+    extensionId: string;
+    clientId: string;
+    submittedBy: string;
+    developerId: string;
+    canPublish: boolean;
+    content: ExtensionContent;
+    expectedPublishedRevisionId: string | null;
+  }): Promise<DatabaseResult<RevisionWriteOutcome>> {
+    return this.writeRevision({
+      ...input,
+      callerId: input.submittedBy,
+      publisher: input
+    });
+  }
+
+  private async writeRevision(input: {
+    extensionId: string;
+    callerId: string;
+    content: ExtensionContent;
+    expectedPublishedRevisionId: string | null;
+    publisher?: { clientId: string; developerId: string; canPublish: boolean };
+    replacesRevisionId?: string;
+  }): Promise<DatabaseResult<RevisionWriteOutcome>> {
+    const id = crypto.randomUUID();
+    const publisher = input.publisher;
+    const canPublish = !publisher || publisher.canPublish;
+    const publicationMethod = publisher ? "machine_publish" : "owner_update";
+    const identityGuard = publisher
+      ? sql`d.id = ${publisher.developerId}
+          AND EXISTS (SELECT 1 FROM users o WHERE o.id = d.owner_user_id AND o.deleted_at IS NULL)
+          AND EXISTS (
+            SELECT 1 FROM m2m_publisher_clients m
+            WHERE m.client_id = ${publisher.clientId} AND m.developer_id = d.id
+              AND m.revoked_at IS NULL AND m.ownership_epoch = d.ownership_epoch
+              AND (${!publisher.canPublish} OR m.can_publish = 1)
+          )`
+      : sql`d.owner_user_id = ${input.callerId}`;
+    const replacing = input.replacesRevisionId !== undefined;
+    // Check the pending budget before deletion as well: a no-op insert would
+    // otherwise commit the deletion when an initial proposal changes submitter.
+    const replaceClaim = replacing
+      ? toD1Statement(this.db.$client, {
+          sql: `DELETE FROM extension_revisions
+            WHERE id = ? AND status = 'pending'
+              AND EXISTS (
+                SELECT 1 FROM extensions e
+                JOIN developers d ON d.id = e.developer_id
+                JOIN users u ON u.id = d.owner_user_id
+                WHERE LOWER(e.identifier) = LOWER(?) AND e.id = extension_revisions.extension_id
+                  AND d.id = extension_revisions.developer_id
+                  AND d.ownership_epoch = extension_revisions.ownership_epoch
+                  AND d.owner_user_id = ? AND u.deleted_at IS NULL
+                  AND e.published_revision_id IS ?
+                  AND (e.published_at IS NOT NULL OR (
+                    SELECT COUNT(*) FROM extension_revisions r
+                    WHERE r.submitted_by = ? AND r.status = 'pending'
+                      AND r.id != extension_revisions.id
+                  ) < ?)
+              )`,
+          params: [
+            input.replacesRevisionId,
+            input.extensionId,
+            input.callerId,
+            input.expectedPublishedRevisionId,
+            input.callerId,
+            MAX_PENDING_REVISIONS_PER_USER
+          ]
+        })
+      : null;
+    // Raw SQL is needed for INSERT ... SELECT and the transaction's changes()
+    // gate. Keep every authorization predicate on the insert itself.
+    const query = sql`INSERT INTO extension_revisions
+      (id, extension_id, developer_id, submitted_by, status, content, ownership_epoch,
+       publication_method, published_at)
+      SELECT ${id}, e.id, d.id, ${input.callerId},
+        CASE WHEN e.published_at IS NOT NULL AND ${canPublish} THEN 'published' ELSE 'pending' END,
+        ${JSON.stringify(input.content)}, d.ownership_epoch,
+        CASE WHEN e.published_at IS NOT NULL AND ${canPublish} THEN ${publicationMethod} ELSE NULL END,
+        CASE WHEN e.published_at IS NOT NULL AND ${canPublish} THEN CURRENT_TIMESTAMP ELSE NULL END
+      FROM extensions e JOIN developers d ON d.id = e.developer_id
+      WHERE LOWER(e.identifier) = LOWER(${input.extensionId}) AND ${identityGuard}
+        AND e.published_revision_id IS ${input.expectedPublishedRevisionId}
+        ${replacing ? sql`AND changes() = 1` : sql``}
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id = ${input.callerId} AND u.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM extension_revisions r WHERE r.extension_id = e.id AND r.status = 'pending')
+        AND ((e.published_at IS NOT NULL AND ${canPublish}) OR (
+          SELECT COUNT(*) FROM extension_revisions WHERE submitted_by = ${input.callerId} AND status = 'pending'
+        ) < ${MAX_PENDING_REVISIONS_PER_USER})
+      RETURNING extension_id, (SELECT identifier FROM extensions WHERE id=extension_id) AS identifier, status`;
     try {
       const packageError = await validatePackageContent(
         this.db.$client,
         input.extensionId,
-        undefined,
+        publisher?.developerId,
         input.content,
-        input.callerId
+        publisher ? undefined : input.callerId
       );
       if (packageError) return { data: null, error: packageError };
-      result = await this.db.all<{ identifier: string }>(sql`
-        INSERT INTO ${extensionRevisions}
-             (id, extension_id, developer_id, submitted_by, status, content, ownership_epoch)
-           SELECT ${id}, e.id, d.id, ${input.callerId}, 'pending', ${JSON.stringify(input.content)}, d.ownership_epoch
-           FROM ${extensions} e
-           JOIN ${developers} d ON d.id = e.developer_id
-           WHERE LOWER(e.identifier) = LOWER(${input.extensionId})
-             AND d.owner_user_id = ${input.callerId}
-             AND EXISTS (
-               SELECT 1 FROM ${users} u
-               WHERE u.id = ${input.callerId} AND u.deleted_at IS NULL
-             )
-             AND (
-               SELECT COUNT(*) FROM ${extensionRevisions}
-               WHERE submitted_by = ${input.callerId} AND status = 'pending'
-             ) < ${MAX_PENDING_REVISIONS_PER_USER}
-        ON CONFLICT DO NOTHING
-        RETURNING (SELECT identifier FROM extensions WHERE id=extension_id) AS identifier
-      `);
-    } catch (error) {
-      return contentAdmissionError("propose", error);
-    }
-
-    if (!result[0]) {
-      try {
-        return { data: null, error: await this.proposeBlockedError(input) };
-      } catch (error) {
-        return contentAdmissionError("propose", error);
+      const statement = new SQLiteSyncDialect().sqlToQuery(query);
+      const results = await this.db.$client.batch([
+        ...(replaceClaim ? [replaceClaim] : []),
+        toD1Statement(this.db.$client, statement),
+        publishRevisionStatement(
+          this.db,
+          input.content,
+          id,
+          this.publicAssetBase
+        )
+      ]);
+      const inserted = results[replaceClaim ? 1 : 0];
+      if (!inserted?.meta?.changes) {
+        const error = publisher
+          ? await this.publisherWriteBlockedError({
+              ...publisher,
+              extensionId: input.extensionId,
+              submittedBy: input.callerId,
+              expectedPublishedRevisionId: input.expectedPublishedRevisionId
+            })
+          : await this.ownerWriteBlockedError(input);
+        return {
+          data: null,
+          error:
+            replacing && error.code === "CONFLICT"
+              ? {
+                  code: "CONFLICT",
+                  message:
+                    "The pending submission changed, was reviewed, or the pending-revision limit was reached. Reload before editing again."
+                }
+              : error
+        };
       }
+      const row = inserted.results[0] as {
+        extension_id: string;
+        identifier: string;
+        status: "pending" | "published";
+      };
+      return {
+        data: {
+          revisionId: id,
+          extensionId: row.extension_id,
+          extensionIdentifier: row.identifier,
+          status: row.status
+        },
+        error: null
+      };
+    } catch (error) {
+      return contentAdmissionError("writeRevision", error);
     }
-
-    return { data: { id, identifier: result[0].identifier }, error: null };
   }
 
-  // Owners can replace publisher submissions; attribute the new row to the owner.
-  // A fresh ID invalidates stale edits and reviews. Both writes must be atomic
-  // so admission failures keep the original pending revision.
+  // Reuse the publication policy after atomically claiming the exact pending
+  // revision. A stale ID cannot publish, and failed admission restores the draft.
   async replacePending(input: {
     extensionId: string;
     revisionId: string;
     callerId: string;
     content: ExtensionContent;
-  }): Promise<DatabaseResult<{ id: string; identifier: string }>> {
-    const id = crypto.randomUUID();
-    try {
-      const packageError = await validatePackageContent(
-        this.db.$client,
-        input.extensionId,
-        undefined,
-        input.content,
-        input.callerId
-      );
-      if (packageError) return { data: null, error: packageError };
-      const results = await this.db.$client.batch<{ identifier: string }>([
-        this.db.$client
-          .prepare(
-            `
-          DELETE FROM extension_revisions
-          WHERE id = ? AND status = 'pending'
-            AND EXISTS (
-              SELECT 1 FROM extensions e JOIN developers d ON d.id = e.developer_id
-              JOIN users u ON u.id = d.owner_user_id
-              WHERE LOWER(e.identifier) = LOWER(?) AND e.id = extension_revisions.extension_id
-                AND d.id = extension_revisions.developer_id
-                AND d.ownership_epoch = extension_revisions.ownership_epoch
-                AND d.owner_user_id = ? AND u.deleted_at IS NULL
-            )
-            AND (submitted_by = ? OR (
-              SELECT COUNT(*) FROM extension_revisions WHERE submitted_by = ? AND status = 'pending'
-            ) < ?)
-        `
-          )
-          .bind(
-            input.revisionId,
-            input.extensionId,
-            input.callerId,
-            input.callerId,
-            input.callerId,
-            MAX_PENDING_REVISIONS_PER_USER
-          ),
-        this.db.$client
-          .prepare(
-            `
-          INSERT INTO extension_revisions
-            (id, extension_id, developer_id, submitted_by, status, content, ownership_epoch)
-          SELECT ?, e.id, d.id, ?, 'pending', ?, d.ownership_epoch
-          FROM extensions e JOIN developers d ON d.id = e.developer_id
-          WHERE LOWER(e.identifier) = LOWER(?) AND changes() = 1
-          RETURNING (SELECT identifier FROM extensions WHERE id=extension_id) AS identifier
-        `
-          )
-          .bind(
-            id,
-            input.callerId,
-            JSON.stringify(input.content),
-            input.extensionId
-          )
-      ]);
-      const [replacement] = results[1].results;
-      if (replacement)
-        return {
-          data: {
-            id,
-            identifier: replacement.identifier
-          },
-          error: null
-        };
-      const error = await this.proposeBlockedError(input);
-      return {
-        data: null,
-        error:
-          error.code === "CONFLICT"
-            ? {
-                code: "CONFLICT",
-                message:
-                  "The pending submission changed, was reviewed, or the pending-revision limit was reached. Reload before editing again."
-              }
-            : error
-      };
-    } catch (error) {
-      return contentAdmissionError("replacePending", error);
-    }
+    expectedPublishedRevisionId: string | null;
+  }): Promise<DatabaseResult<RevisionWriteOutcome>> {
+    const { revisionId, ...write } = input;
+    return this.writeRevision({ ...write, replacesRevisionId: revisionId });
   }
 
   // Distinguishes the three ways the guard above can reject a write, so the
   // route can map them to 404/403/409 rather than one opaque conflict.
-  private async proposeBlockedError(input: {
+  private async ownerWriteBlockedError(input: {
     extensionId: string;
     callerId: string;
+    expectedPublishedRevisionId: string | null;
   }): Promise<DatabaseError> {
     const inactive = await inactiveActorError(this.db, input.callerId);
     if (inactive) return inactive;
 
     const [existing] = await this.db
-      .select({ ownerUserId: developers.ownerUserId })
+      .select({
+        ownerUserId: developers.ownerUserId,
+        publishedRevisionId: extensions.publishedRevisionId
+      })
       .from(extensions)
       .innerJoin(developers, eq(extensions.developerId, developers.id))
       .where(
@@ -314,6 +363,14 @@ export class ExtensionRevisionsDatabase {
       return {
         message: "You do not own this extension",
         code: "FORBIDDEN"
+      };
+    }
+
+    if (existing.publishedRevisionId !== input.expectedPublishedRevisionId) {
+      return {
+        code: "PRECONDITION_FAILED",
+        message:
+          "Published content changed. Reload and rebuild the update before retrying."
       };
     }
 
@@ -339,82 +396,13 @@ export class ExtensionRevisionsDatabase {
     };
   }
 
-  // Proposes an edit on behalf of a registered publisher client. The client
-  // is authenticated by the auth service; the mapping (checked again inside
-  // the insert) is the authorization. submitted_by is the client's synthetic
-  // users row, so the pending-revision budget is per client, not per human
-  // owner; the human owner's account must still be active.
-  async proposeAsPublisher(input: {
+  private async publisherWriteBlockedError(input: {
     extensionId: string;
     clientId: string;
     submittedBy: string;
     developerId: string;
-    content: ExtensionContent;
-  }): Promise<DatabaseResult<{ id: string; identifier: string }>> {
-    const id = crypto.randomUUID();
-
-    let result;
-    try {
-      const packageError = await validatePackageContent(
-        this.db.$client,
-        input.extensionId,
-        input.developerId,
-        input.content
-      );
-      if (packageError) return { data: null, error: packageError };
-      result = await this.db.all<{ identifier: string }>(sql`
-        INSERT INTO ${extensionRevisions}
-             (id, extension_id, developer_id, submitted_by, status, content, ownership_epoch)
-           SELECT ${id}, e.id, d.id, ${input.submittedBy}, 'pending', ${JSON.stringify(input.content)}, d.ownership_epoch
-           FROM ${extensions} e
-           JOIN ${developers} d ON d.id = e.developer_id
-           WHERE LOWER(e.identifier) = LOWER(${input.extensionId})
-             AND d.id = ${input.developerId}
-             AND EXISTS (
-               SELECT 1 FROM ${users} u
-               WHERE u.id = ${input.submittedBy} AND u.deleted_at IS NULL
-             )
-             AND EXISTS (
-               SELECT 1 FROM ${users} o
-               WHERE o.id = d.owner_user_id AND o.deleted_at IS NULL
-             )
-             AND EXISTS (
-               SELECT 1 FROM m2m_publisher_clients m
-               WHERE m.client_id = ${input.clientId}
-                 AND m.revoked_at IS NULL
-                 AND m.developer_id = d.id
-                 AND m.ownership_epoch = d.ownership_epoch
-             )
-             AND (
-               SELECT COUNT(*) FROM ${extensionRevisions}
-               WHERE submitted_by = ${input.submittedBy} AND status = 'pending'
-             ) < ${MAX_PENDING_REVISIONS_PER_USER}
-        ON CONFLICT DO NOTHING
-        RETURNING (SELECT identifier FROM extensions WHERE id=extension_id) AS identifier
-      `);
-    } catch (error) {
-      return contentAdmissionError("proposeAsPublisher", error);
-    }
-
-    if (!result[0]) {
-      try {
-        return {
-          data: null,
-          error: await this.proposeAsPublisherBlockedError(input)
-        };
-      } catch (error) {
-        return contentAdmissionError("proposeAsPublisher", error);
-      }
-    }
-
-    return { data: { id, identifier: result[0].identifier }, error: null };
-  }
-
-  private async proposeAsPublisherBlockedError(input: {
-    extensionId: string;
-    clientId: string;
-    submittedBy: string;
-    developerId: string;
+    canPublish?: boolean;
+    expectedPublishedRevisionId: string | null;
   }): Promise<DatabaseError> {
     const inactive = await inactiveActorError(this.db, input.submittedBy);
     if (inactive) return inactive;
@@ -434,7 +422,8 @@ export class ExtensionRevisionsDatabase {
       .where(
         sql`client_id = ${input.clientId}
             AND revoked_at IS NULL
-            AND developer_id = ${input.developerId}`
+            AND developer_id = ${input.developerId}
+            AND (${!input.canPublish} OR can_publish = 1)`
       );
     if (!mapping) {
       return {
@@ -462,7 +451,10 @@ export class ExtensionRevisionsDatabase {
     }
 
     const [existing] = await this.db
-      .select({ one: sql`1` })
+      .select({
+        developerId: extensions.developerId,
+        publishedRevisionId: extensions.publishedRevisionId
+      })
       .from(extensions)
       .where(
         sql`LOWER(${extensions.identifier}) = LOWER(${input.extensionId})`
@@ -472,6 +464,21 @@ export class ExtensionRevisionsDatabase {
       return {
         message: `Cannot find extension by id: ${input.extensionId}`,
         code: "NOT_FOUND"
+      };
+    }
+
+    if (existing.developerId !== input.developerId) {
+      return {
+        message: "Publisher client does not own this extension",
+        code: "FORBIDDEN"
+      };
+    }
+
+    if (existing.publishedRevisionId !== input.expectedPublishedRevisionId) {
+      return {
+        code: "PRECONDITION_FAILED",
+        message:
+          "Published content changed. Reload and rebuild the update before retrying."
       };
     }
 
@@ -626,7 +633,7 @@ export class ExtensionRevisionsDatabase {
   // is constrained at write time, so anything else would be corruption, not
   // a fourth queue.
   async countByStatus(): Promise<
-    DatabaseResult<{ pending: number; approved: number; rejected: number }>
+    DatabaseResult<{ pending: number; published: number; rejected: number }>
   > {
     let rows: Array<{ status: string; total: number }>;
     try {
@@ -640,11 +647,11 @@ export class ExtensionRevisionsDatabase {
     } catch (error) {
       return databaseError("countByStatus", error);
     }
-    const totals = { pending: 0, approved: 0, rejected: 0 };
+    const totals = { pending: 0, published: 0, rejected: 0 };
     for (const row of rows) {
       if (
         row.status === "pending" ||
-        row.status === "approved" ||
+        row.status === "published" ||
         row.status === "rejected"
       ) {
         totals[row.status] = row.total;
@@ -845,58 +852,12 @@ export class ExtensionRevisionsDatabase {
   // owner_user_id - matching on owner would make their submissions
   // unapprovable by anyone.
 
-  // The column list publish shares with ExtensionsDatabase.moderatorCorrect()
-  // in db/extensions.ts; the two differ only in published_at handling and how
-  // the row is matched (exact UUID here, LOWER(identifier) there).
-  // Change the projection in both places together.
-  private buildPublishStmt(
-    content: ExtensionContent,
-    revisionId: string,
-    extensionId: string
-  ): D1PreparedStatement {
-    // published_at is COALESCEd rather than overwritten: it records when the
-    // extension first entered the extension directory, and updated_at carries the
-    // "changed just now" signal. The WHERE changes() = 1 gates the publish on
-    // the immediately-preceding claim statement (SQLite's per-connection
-    // changes() function) inside the same D1 batch transaction - a race or
-    // ownership change caught by the claim's WHERE also blocks the publish -
-    // a guarantee that's easy to silently lose by rewriting this as two
-    // independent query-builder calls.
-    const icon = packageIconProjection(content, this.publicAssetBase);
-    return toD1Statement(this.db.$client, {
-      sql: `UPDATE extensions
-            SET type = ?, name = ?, description = ?, releases = ?, website = ?,
-                license = ?, icon_url = ${icon.sql}, readme = ?, source = ?, version = ?,
-                download_url = ?, manifest = ?,
-                published_at = COALESCE(published_at, CURRENT_TIMESTAMP),
-                published_revision_id = ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE changes() = 1 AND id = ?`,
-      params: [
-        content.type,
-        content.name,
-        content.description,
-        JSON.stringify(content.releases),
-        content.homepage_url ?? "",
-        JSON.stringify(content.license),
-        ...icon.params,
-        content.readme,
-        JSON.stringify(content.source),
-        content.version,
-        content.download_url,
-        JSON.stringify(manifestMetadata(content)),
-        revisionId,
-        extensionId
-      ]
-    });
-  }
-
   async approve(
     extensionId: string,
     id: string,
     reviewerId: string,
     reviewNote?: string
-  ): Promise<DatabaseResult<{ id: string; status: "approved" }>> {
+  ): Promise<DatabaseResult<{ id: string; status: "published" }>> {
     const prepared = await this.prepareApproval(extensionId, id);
     if (!prepared.ok) {
       return { data: null, error: prepared.error };
@@ -907,7 +868,8 @@ export class ExtensionRevisionsDatabase {
     try {
       const claimStmt = toD1Statement(this.db.$client, {
         sql: `UPDATE extension_revisions
-              SET status = 'approved', reviewer_id = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP
+              SET status = 'published', reviewer_id = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP,
+                  publication_method = 'moderator_review', published_at = CURRENT_TIMESTAMP
               WHERE id = ? AND extension_id = ? AND status = 'pending'
                 AND EXISTS (
                   SELECT 1 FROM extensions e
@@ -929,10 +891,11 @@ export class ExtensionRevisionsDatabase {
         ]
       });
 
-      const publishStmt = this.buildPublishStmt(
+      const publishStmt = publishRevisionStatement(
+        this.db,
         content,
         id,
-        revision.extension_id
+        this.publicAssetBase
       );
 
       results = await this.db.$client.batch([claimStmt, publishStmt]);
@@ -952,124 +915,7 @@ export class ExtensionRevisionsDatabase {
       };
     }
 
-    return { data: { id, status: "approved" }, error: null };
-  }
-
-  // Publisher auto-approval: the machine revision flip recorded as
-  // "[auto publisher=<client_id>]" in review_note. The claim requires the
-  // mapping to still be active, can_publish, and to point at the revision's
-  // own developer - checked inside the statement, so a concurrent revoke or
-  // ownership change cannot slip between the route check and the write.
-  async approveAsPublisher(input: {
-    extensionId: string;
-    revisionId: string;
-    clientId: string;
-    reviewerId: string;
-    reviewNote?: string;
-  }): Promise<DatabaseResult<{ id: string; status: "approved" }>> {
-    const prepared = await this.prepareApproval(
-      input.extensionId,
-      input.revisionId
-    );
-    if (!prepared.ok) {
-      return { data: null, error: prepared.error };
-    }
-    const { revision, content } = prepared;
-    const reviewNote = `[auto publisher=${input.clientId}]${
-      input.reviewNote ? ` ${input.reviewNote.trim()}` : ""
-    }`;
-
-    let results;
-    try {
-      const claimStmt = toD1Statement(this.db.$client, {
-        sql: `UPDATE extension_revisions
-              SET status = 'approved', reviewer_id = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP
-              WHERE id = ? AND extension_id = ? AND status = 'pending'
-                AND EXISTS (
-                  SELECT 1 FROM extensions e
-                  JOIN developers d ON d.id = e.developer_id
-                  WHERE e.id = extension_revisions.extension_id
-                    AND d.id = extension_revisions.developer_id
-                    AND d.ownership_epoch = extension_revisions.ownership_epoch
-                )
-                AND EXISTS (
-                  SELECT 1 FROM m2m_publisher_clients m
-                  JOIN developers d ON d.id = m.developer_id
-                  WHERE m.client_id = ?
-                    AND m.revoked_at IS NULL AND m.can_publish = 1
-                    AND m.developer_id = extension_revisions.developer_id
-                    AND d.ownership_epoch = extension_revisions.ownership_epoch
-                )
-                AND EXISTS (
-                  SELECT 1 FROM users u
-                  WHERE u.id = ? AND u.deleted_at IS NULL
-                )`,
-        params: [
-          input.reviewerId,
-          reviewNote,
-          input.revisionId,
-          revision.extension_id,
-          input.clientId,
-          input.reviewerId
-        ]
-      });
-
-      const publishStmt = this.buildPublishStmt(
-        content,
-        input.revisionId,
-        revision.extension_id
-      );
-
-      results = await this.db.$client.batch([claimStmt, publishStmt]);
-    } catch (error) {
-      return databaseError("approveAsPublisher", error);
-    }
-
-    if (!results[0]?.meta?.changes) {
-      const [mapping] = await this.db
-        .select({ one: sql`1` })
-        .from(sql`m2m_publisher_clients`)
-        .where(
-          sql`client_id = ${input.clientId}
-              AND revoked_at IS NULL AND can_publish = 1
-              AND developer_id = ${revision.developer_id}`
-        );
-      if (!mapping) {
-        return {
-          data: null,
-          error: {
-            message: "Publisher client cannot publish for this developer",
-            code: "FORBIDDEN"
-          }
-        };
-      }
-      const [stale] = await this.db
-        .select({ one: sql`1` })
-        .from(sql`m2m_publisher_clients m, developers d`)
-        .where(
-          sql`m.client_id = ${input.clientId}
-              AND m.revoked_at IS NULL
-              AND d.id = m.developer_id
-              AND d.id = ${revision.developer_id}
-              AND m.ownership_epoch != d.ownership_epoch`
-        );
-      return {
-        data: null,
-        error: stale
-          ? {
-              message:
-                "Publisher binding is stale after an ownership change; ask a moderator to re-register it",
-              code: "FORBIDDEN"
-            }
-          : {
-              message:
-                "Revision is not pending, or ownership changed since it was proposed",
-              code: "CONFLICT"
-            }
-      };
-    }
-
-    return { data: { id: input.revisionId, status: "approved" }, error: null };
+    return { data: { id, status: "published" }, error: null };
   }
 }
 
