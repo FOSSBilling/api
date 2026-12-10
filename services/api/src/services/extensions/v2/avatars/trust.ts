@@ -88,7 +88,7 @@ export function isTrustedAvatarUrl(source: string | null | undefined): boolean {
 // or undefined when the source is not a frozen developer asset. Used by
 // delete-on-replace and profile-delete cleanup to remove the exact
 // unreferenced object — never guess sibling keys (AVIF variants carry a
-// different checksum and are left to the orphan sweep).
+// different checksum and cannot be derived from the PNG URL).
 export function developerAssetKey(source: string): string | undefined {
   try {
     const url = new URL(source);
