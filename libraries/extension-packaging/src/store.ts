@@ -19,7 +19,7 @@ export interface PackageStore {
     maxBytes?: number
   ): Promise<Uint8Array<ArrayBuffer> | null>;
   delete(key: string): Promise<void>;
-  // Keys under prefix, oldest first. Used by one-shot orphan sweeps —
+  // Keys under prefix, oldest first. Bulk listing for one-off audits —
   // there is no live listing path in request handling.
   list(prefix: string): Promise<StoredObject[]>;
 }

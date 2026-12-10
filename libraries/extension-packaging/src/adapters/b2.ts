@@ -224,7 +224,7 @@ export function b2ObjectStore(
         throw unavailable("Package cleanup failed");
     },
     async list(prefix) {
-      // Prefixes are operator-chosen sweep roots, not caller input: still
+      // Prefixes are operator-chosen listing roots, not caller input: still
       // constrained to the two top-level trees so a bad caller cannot
       // wander the bucket.
       if (!/^(?:developers|extensions)\/[A-Za-z0-9/_-]{0,100}$/.test(prefix))
@@ -260,7 +260,7 @@ export function b2ObjectStore(
         )?.[1];
         if (truncated === "false") {
           // S3 returns keys in byte order, not by time — sort the complete
-          // set so sweep output is deterministic.
+          // set so listing output is deterministic.
           listed.sort((a, b) =>
             a.lastModified === b.lastModified
               ? 0

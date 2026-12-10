@@ -374,7 +374,8 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
     // keys are re-frozen, never adopted), and asset plumbing must never fail
     // the request. AVIF siblings (pre-cleanup freezes wrote one alongside
     // the PNG) carry a different checksum and cannot be derived from the PNG
-    // URL; they are left to the one-shot orphan sweep.
+    // URL, so they are intentionally left alone: tiny, content-addressed,
+    // and never referenced.
     if (previousAvatar && previousAvatar !== (data.avatar_url ?? undefined)) {
       const oldKey = developerAssetKey(previousAvatar);
       if (oldKey) {
@@ -453,8 +454,8 @@ export function registerDeveloperProfileRoutes(app: ExtensionsV2App): void {
       try {
         await packageStore(c)?.delete(oldKey);
       } catch {
-        // Best-effort: the row is already gone; a failed delete leaves an
-        // orphan for the sweep rather than failing the request.
+        // Best-effort: the row is already gone; a failed delete leaves a
+        // tiny content-addressed orphan rather than failing the request.
       }
     }
     return c.json({ result: data }, 200);

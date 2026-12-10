@@ -85,7 +85,7 @@ export function configuredPackageStore(
     get: (key, checksum, maxBytes) =>
       storeFor(key).get(key, checksum, maxBytes),
     delete: (key) => storeFor(key).delete(key),
-    // Sweep roots live under the same top-level trees as stored keys, so
+    // Listing roots live under the same top-level trees as stored keys, so
     // the same routing applies.
     list: (prefix) => storeFor(prefix).list(prefix)
   };
