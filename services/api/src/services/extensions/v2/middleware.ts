@@ -48,8 +48,16 @@ const m2mForbiddenResponse = {
 // Authorization header continues anonymously; a present header is verified
 // normally (invalid tokens still 401 rather than silently downgrading to
 // anonymous, so callers cannot mistake a broken token for a public read).
-export function optionalAuth(): MiddlewareHandler {
-  const authenticate = requireAuth();
+export function optionalAuth(
+  options: { publisherRead?: boolean } = {}
+): MiddlewareHandler {
+  const authenticate = options.publisherRead
+    ? withAuthenticatedCheck(async (c) => {
+        const auth = getAuth(c);
+        if (auth.scope === "m2m")
+          return resolvePublisher(c, auth, "extensions:push");
+      })
+    : requireAuth();
   return async (c, next) => {
     const header = c.req.header("Authorization");
     if (!header?.trim()) return next();
@@ -61,9 +69,7 @@ export function optionalAuth(): MiddlewareHandler {
 // for anonymous reads - read directly rather than through getAuth()'s throw.
 export function getOptionalAuth(c: Context): AuthPrincipal | null {
   const auth = (c.get("auth") as AuthPrincipal | undefined) ?? null;
-  // Machine principals never carry role-aware read access; their reads stay
-  // anonymous, and a caller presenting one to a user-only route is answered
-  // by the publisher middlewares, not here.
+  // Human role checks exclude machine principals; extension detail resolves publisher access separately.
   return auth?.scope === "m2m" ? null : auth;
 }
 
@@ -196,13 +202,12 @@ const insufficientScopeResponse = (required: string) =>
 // Resolves the m2m mapping and checks the token's scope for a publisher
 // write. Human callers never reach this - their middleware branch is the
 // account/ownership check, and they carry no OAuth scopes on this API.
-// `requireCanPublish` only fast-fails here: the write statements re-assert
-// registration, publish flag, and epoch binding atomically.
+// Content statements recheck registration and epoch; immediate publication
+// additionally rechecks the local publish grant atomically.
 async function resolvePublisher(
   c: Context,
   m2m: AuthPrincipal & { scope: "m2m" },
-  requiredScope: string,
-  requireCanPublish = false
+  requiredScope: string
 ): Promise<Response | undefined> {
   const publishers = new PublisherClientsDatabase(
     getExtensionsDb(c.env.DB_EXTENSIONS)
@@ -235,17 +240,6 @@ async function resolvePublisher(
   if (!m2m.scopes.includes(requiredScope)) {
     return c.json(insufficientScopeResponse(requiredScope), 403);
   }
-  if (requireCanPublish && !ref.data.canPublish) {
-    return c.json(
-      {
-        error: {
-          message: "Publisher client cannot publish for this developer",
-          code: "FORBIDDEN"
-        }
-      },
-      403
-    );
-  }
   c.set("publisher", { clientId: m2m.clientId, ...ref.data });
 }
 
@@ -264,27 +258,7 @@ export function requireContentWrite(): MiddlewareHandler {
   });
 }
 
-// The approve route accepts a moderator or, as the first-party carve-out, a
-// publisher client holding extensions:publish and can_publish on the mapping.
-export function requireApproveAccess(): MiddlewareHandler {
-  return withAuthenticatedCheck(async (c) => {
-    const auth = getAuth(c);
-    if (auth.scope === "m2m") {
-      return resolvePublisher(c, auth, "extensions:publish", true);
-    }
-    const users = new UsersDatabase(getExtensionsDb(c.env.DB_EXTENSIONS));
-    const result = await users.moderatorAccess(auth.userId);
-    if (result.error) return c.json({ error: result.error }, 500);
-    if (!result.data?.active) return c.json(inactiveAccountResponse, 403);
-    if (!result.data.moderator)
-      return c.json(
-        { error: { message: "Moderator access required", code: "FORBIDDEN" } },
-        403
-      );
-  });
-}
-
-// Registered before JSON validators on the three content-write routes.
+// Registered before JSON validators on content-write routes.
 export function boundContentRequest(): MiddlewareHandler {
   return async (c, next) => {
     const reader = c.req.raw.body?.getReader();
@@ -419,5 +393,23 @@ export function observeResourceResponses(): MiddlewareHandler {
       })
     );
     c.res = new Response(body, c.res);
+  };
+}
+
+// Authenticate first, then reject blind content writes before JSON validation.
+export function requirePublicationPrecondition(): MiddlewareHandler {
+  return async (c, next) => {
+    if (!c.req.header("If-Match"))
+      return c.json(
+        {
+          error: {
+            code: "PRECONDITION_REQUIRED",
+            message:
+              'Send If-Match with the quoted published_revision_id, or "none" when null.'
+          }
+        },
+        428
+      );
+    await next();
   };
 }

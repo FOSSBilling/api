@@ -474,8 +474,8 @@ export function registerPackageRoutes(app: ExtensionsV2App) {
             : "/packages/{packageId}",
         tags: ["Packages"],
         summary: download
-          ? "Download an approved package, or preview as owner/moderator"
-          : "Read an approved package or an authorized private preview",
+          ? "Download a published package, or preview as owner/moderator"
+          : "Read a published package or an authorized private preview",
         security: [{ Bearer: [] }],
         middleware: [optionalAuth()] as const,
         request: { params: PackageParamSchema },

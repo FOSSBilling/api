@@ -105,6 +105,156 @@ function applyAllAsD1(
 }
 
 describe("Extensions D1 migrations", () => {
+  it("adopts self-service publication without losing history, pointers, accounting or revision triggers", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec("PRAGMA foreign_keys=ON");
+      for (const name of migrationNames.filter((name) => name < "0038")) {
+        db.exec("BEGIN");
+        db.exec(migration(name));
+        db.exec("COMMIT");
+      }
+      const developer = "019a0000-0000-7000-8000-000000000001";
+      const extension = "019a0000-0000-7000-8000-000000000002";
+      db.exec(
+        "INSERT INTO users(id,created_at,updated_at) VALUES('owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),('mod',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+      );
+      db.prepare(
+        "INSERT INTO developers(id,identifier,type,name,owner_user_id) VALUES(?, 'acme','user','Acme','owner')"
+      ).run(developer);
+      db.prepare(
+        "INSERT INTO extensions(id,identifier,developer_id,published_at,published_revision_id,manifest,type,name,description,releases,website,license,readme,source,version,download_url) VALUES(?,'live-ext',?,CURRENT_TIMESTAMP,'manual','{}','module','Live','Description','[]','','\"MIT\"','','{}','1.0.0','https://example.test/package.zip')"
+      ).run(extension, developer);
+      for (const [index, id, status, reviewer, note] of [
+        [0, "manual", "approved", "mod", "Approved"],
+        [1, "machine", "approved", "owner", "[auto publisher=client]"],
+        [2, "rejected", "rejected", "mod", "Fix this"],
+        [3, "pending", "pending", null, null]
+      ] as const) {
+        db.prepare(
+          `INSERT INTO extension_revisions(rowid,id,extension_id,developer_id,submitted_by,status,content,reviewer_id,review_note,reviewed_at)
+          VALUES(?,?,?,?,? ,?,?,?, ?,?)`
+        ).run(
+          40 + index,
+          id,
+          extension,
+          developer,
+          "owner",
+          status,
+          JSON.stringify({ name: id, releases: [] }),
+          reviewer,
+          note,
+          status === "pending" || id === "manual" ? null : "2026-01-01 00:00:00"
+        );
+      }
+      db.exec(
+        "UPDATE extension_revisions SET content='{}',content_hash='audit-hash',compacted_at='2026-06-01' WHERE id='rejected'"
+      );
+      const rows = db
+        .prepare("SELECT rowid,* FROM extension_revisions ORDER BY rowid")
+        .all();
+      const usage = db
+        .prepare(
+          "SELECT * FROM extension_resource_usage ORDER BY scope,subject"
+        )
+        .all();
+      const events = db
+        .prepare("SELECT * FROM extension_write_events ORDER BY id")
+        .all();
+      const triggers = db
+        .prepare(
+          "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='extension_revisions' ORDER BY name"
+        )
+        .all();
+      const tables = db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        )
+        .all();
+      db.exec("BEGIN");
+      db.exec(migration("0038_self_service_publication.sql"));
+      db.exec("COMMIT");
+      const migrated = db
+        .prepare("SELECT rowid,* FROM extension_revisions ORDER BY rowid")
+        .all();
+      expect(migrated).toEqual(
+        rows.map((row) => ({
+          ...row,
+          status: row.status === "approved" ? "published" : row.status,
+          reviewer_id: row.id === "machine" ? null : row.reviewer_id,
+          reviewed_at: row.id === "machine" ? null : row.reviewed_at,
+          publication_method:
+            row.status === "approved"
+              ? row.id === "machine"
+                ? "machine_publish"
+                : "legacy_unknown"
+              : null,
+          published_at:
+            row.status === "approved"
+              ? (row.reviewed_at ?? row.created_at)
+              : null
+        }))
+      );
+      expect(
+        db.prepare("SELECT published_revision_id FROM extensions").get()
+      ).toEqual({ published_revision_id: "manual" });
+      expect(
+        db
+          .prepare(
+            "SELECT * FROM extension_resource_usage ORDER BY scope,subject"
+          )
+          .all()
+      ).toEqual(usage);
+      expect(
+        db.prepare("SELECT * FROM extension_write_events ORDER BY id").all()
+      ).toEqual(events);
+      // Rebuilding a leaf table must recreate all admission, byte and summary triggers.
+      const normalize = (sql: unknown) =>
+        String(sql).replaceAll('"', "").replace(/\s+/g, " ").trim();
+      expect(
+        db
+          .prepare(
+            "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='extension_revisions' ORDER BY name"
+          )
+          .all()
+          .map((row) => ({ name: row.name, sql: normalize(row.sql) }))
+      ).toEqual(
+        triggers.map((row) => ({ name: row.name, sql: normalize(row.sql) }))
+      );
+      expect(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+          )
+          .all()
+      ).toEqual(tables);
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      db.exec("DELETE FROM extension_revisions WHERE id='pending'");
+      db.prepare(
+        "INSERT INTO extension_revisions(id,extension_id,developer_id,submitted_by,status,content) VALUES('new',?,?,'owner','published','{\"name\":\"New\"}')"
+      ).run(extension, developer);
+      expect(
+        db
+          .prepare(
+            "SELECT summary_name,content_bytes FROM extension_revisions WHERE id='new'"
+          )
+          .get()
+      ).toEqual({ summary_name: "New", content_bytes: 14 });
+      expect(
+        db.prepare("SELECT COUNT(*) AS count FROM extension_write_events").get()
+      ).toEqual({ count: 5 });
+      expect(() =>
+        db
+          .prepare(
+            "INSERT INTO extension_revisions(id,extension_id,developer_id,submitted_by,status,content) VALUES('over-limit',?,?,'owner','published','{}')"
+          )
+          .run(extension, developer)
+      ).toThrow("extension_write_rate_minute");
+    } finally {
+      db.close();
+    }
+  });
+
   it("upgrades the split-owned schema without losing users or domain references", () => {
     const db = new DatabaseSync(":memory:");
 

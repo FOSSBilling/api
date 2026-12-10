@@ -2,7 +2,7 @@
 
 Authors upload ready-to-install distribution ZIPs, with any compilation already
 complete. The API validates each archive and reads its root manifest, then
-publishes the original ZIP through revision review. It never runs uploaded code
+publishes the original ZIP through the extension publication policy. New extensions require moderator approval; accepted extensions permit self-service updates. It never runs uploaded code
 or package build scripts. ZIPs use the private B2 bucket; prepared icons use
 the public asset bucket, including icons for pending submissions. Automated tests
 use the B2 adapter with mocked S3 responses.
@@ -88,13 +88,13 @@ The OpenAPI reference is available at `/extensions/v2/docs`.
   and are never publicly cached. Identical requests reuse queued/completed work.
 - `GET /extensions/v2/packages/{packageId}` returns the artifact metadata.
   `/download` serves its ZIP and `/icon` serves its prepared display image.
-  Before approval, only the current owner and moderators have access. Delisting
+  Before publication, only the current owner and moderators have access. Delisting
   removes public access.
 - `POST /extensions/v2/packages/cleanup` lets moderators reclaim unreferenced
   object reservations older than one day.
 
 Releases carry `artifact_id`, `sha256`, the download URL and manifest requirements.
-Submission and approval validate these against the stored artifact. The selected
+Submission and publication validate these against the stored artifact. The selected
 latest release also supplies the overview's version, download, requirements and
 manifest-backed metadata. The directory description defaults to the manifest
 description and can be edited independently. Release dates, changelogs, the
@@ -155,7 +155,7 @@ including temporary reservations and prepared images.
 
 A pending submission can reference a different validated artifact for the same
 version. Replacing the pending revision invalidates the previous review. The
-first publication locks the ZIP for that extension and version in the approval
+first publication locks the ZIP for that extension and version in the publication
 transaction. Changed files subsequently require a new version. Published
 artifacts retain their URLs and checksums.
 
@@ -192,13 +192,13 @@ All prepared icons, including pending ones, use
 `extensions/<extension UUID>/icons/<asset UUID>.<format>` in the public asset bucket.
 One asset UUID identifies all format variants; directory-only edits reuse them.
 UUID paths are unlisted, not access control: anyone given the direct URL can read
-the image before approval. ZIPs and package metadata remain private until approved.
+the image before publication. ZIPs and package metadata remain private until published.
 The API preview route still checks ownership and returns private cache headers,
 `nosniff`, and a sandboxed Content Security Policy.
 
 Icons are uploaded during packaging, with immutable public cache headers. An asset
 upload failure fails the job; it never switches to another storage backend.
-Approval updates the listing to the existing CDN URL and performs no image copy.
+Publication updates the listing to the existing CDN URL and performs no image copy.
 The revision ID is checked before changing the listing URL to avoid overwriting a
 newer publication.
 
@@ -237,7 +237,7 @@ SHA-256. Treat the URL as a temporary credential. B2 verifies
 via HEAD before the package processor independently verifies the stored bytes. Reads are
 bounded to 17 MiB and downloads still go through the permission-checked API.
 Images use the separate public asset bucket and its CDN hostname, including
-before approval.
+before publication.
 
 Cleanup identifies the stored B2 version and deletes it explicitly. Deleting only
 by name would leave billable versions behind. Failed deletion retains the D1
@@ -283,7 +283,7 @@ Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline';
 X-Content-Type-Options: nosniff
 ```
 
-Prepared assets enter this bucket during packaging, before approval. Delisting
+Prepared assets enter this bucket during packaging, before publication. Delisting
 stops access through the API, but does not revoke direct image URLs or cached copies.
 Keep B2 daily caps and alerts configured for download and transaction charges.
 
