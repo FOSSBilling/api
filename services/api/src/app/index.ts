@@ -39,8 +39,8 @@ app.onError((err, c) => {
     return err.getResponse();
   }
   logError("app", "Unhandled request error", {
-    message: err instanceof Error ? err.message : String(err),
-    stack: err instanceof Error ? err.stack : undefined
+    message: err.message,
+    stack: err.stack
   });
   return c.json(
     {

@@ -144,6 +144,27 @@ describe("FOSSBilling API Worker - Full App Integration", () => {
       expect(data.error_code).toBe(0);
       expect(data.message).toContain("FOSSBilling API");
     });
+
+    it("returns the API error envelope for non-Error throws", async () => {
+      const ctx = createExecutionContext();
+      const bindings = {
+        ...env,
+        get EXTENSIONS_FRONTEND(): never {
+          throw "binding unavailable";
+        }
+      };
+      const response = await app.request("/", {}, bindings, ctx);
+      await waitOnExecutionContext(ctx);
+
+      expect(response.status).toBe(500);
+      await expect(response.json()).resolves.toEqual({
+        result: null,
+        error: {
+          message: "Internal Server Error",
+          code: "INTERNAL_SERVER_ERROR"
+        }
+      });
+    });
   });
 
   // The versions KV write is asserted once here for the whole app; the
