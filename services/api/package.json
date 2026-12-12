@@ -37,7 +37,7 @@
     "badge-maker": "6.0.0",
     "better-auth": "^1.7.14",
     "drizzle-orm": "0.45.4",
-    "hono": "5.0.0",
+    "hono": "5.0.1",
     "semver": "7.8.6",
     "uuid": "14.0.3",
     "zod": "4.6.7"
