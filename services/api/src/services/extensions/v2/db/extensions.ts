@@ -202,8 +202,7 @@ const REVIEW_COLUMNS = {
   reviewedAt: REVIEWED.reviewedAt
 };
 
-// The owner list omits README, releases, and requirements, like public lists,
-// and the pending revision's stored content (up to 256 KiB per row) with it.
+// Return the pending title without transferring the full revision content.
 const OWNED_LIST_COLUMNS = {
   id: extensions.id,
   identifier: extensions.identifier,
@@ -215,7 +214,13 @@ const OWNED_LIST_COLUMNS = {
   updatedAt: extensions.updatedAt,
   ...CARD_CONTENT_COLUMNS,
   ...DEVELOPER_COLUMNS,
-  ...REVIEW_COLUMNS
+  ...REVIEW_COLUMNS,
+  pendingName: sql<string | null>`CASE
+    WHEN length(CAST(${PENDING.content} AS BLOB)) <= ${MAX_CONTENT_BYTES}
+      AND json_valid(${PENDING.content})
+    THEN CASE WHEN json_type(${PENDING.content}, '$.name') = 'text'
+      THEN substr(json_extract(${PENDING.content}, '$.name'), 1, 120)
+    END END`
 };
 
 const OWNED_COLUMNS = {
@@ -1565,7 +1570,11 @@ function parseOwnedListRow(row: OwnedListRow): OwnedExtensionListItem {
     published_revision_id: row.publishedRevisionId,
     pending_revision:
       row.pendingId && row.pendingCreatedAt
-        ? { id: row.pendingId, created_at: row.pendingCreatedAt }
+        ? {
+            id: row.pendingId,
+            created_at: row.pendingCreatedAt,
+            name: row.pendingName || undefined
+          }
         : null,
     last_review: row.reviewedId
       ? {
@@ -1586,8 +1595,9 @@ function parseOwnedListRow(row: OwnedListRow): OwnedExtensionListItem {
 }
 
 function parseOwnedRow(row: OwnedRow): OwnedExtension {
+  const summary = parseOwnedListRow(row);
   return {
-    ...parseOwnedListRow(row),
+    ...summary,
     published: row.publishedAt
       ? {
           ...listContent(row, false),
@@ -1597,14 +1607,12 @@ function parseOwnedRow(row: OwnedRow): OwnedExtension {
           releases: boundedReleases(JSON.parse(row.releases as string))
         }
       : null,
-    pending_revision:
-      row.pendingId && row.pendingCreatedAt
-        ? {
-            id: row.pendingId,
-            created_at: row.pendingCreatedAt,
-            content: parseContent(row.pendingContent)
-          }
-        : null
+    pending_revision: summary.pending_revision
+      ? {
+          ...summary.pending_revision,
+          content: parseContent(row.pendingContent)
+        }
+      : null
   };
 }
 

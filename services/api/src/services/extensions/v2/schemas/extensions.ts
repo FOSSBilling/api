@@ -226,7 +226,8 @@ export const RevisionReviewSchema = z
 const PendingRevisionRefSchema = z
   .object({
     id: z.string(),
-    created_at: z.string()
+    created_at: z.string(),
+    name: ExtensionCardContentSchema.shape.name.optional()
   })
   .openapi("PendingRevisionRef");
 

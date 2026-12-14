@@ -13,6 +13,7 @@ import {
   errorResponse
 } from "../schemas/common";
 import {
+  GithubIdentitySchema,
   UserIdentityInputSchema,
   UserProfileUpdateSchema,
   UserSchema
@@ -129,6 +130,54 @@ export function registerAccountRoutes(app: ExtensionsV2App): void {
       );
     }
     return c.json({ result: toUserResponse(result.data) }, 200);
+  });
+
+  const getGithubIdentityRoute = createRoute({
+    method: "get",
+    path: "/users/me/github",
+    tags: ["Users"],
+    summary: "Get the caller's linked GitHub identity",
+    security: [{ Bearer: [] }],
+    middleware: [requireActiveAuth()] as const,
+    responses: {
+      200: {
+        content: {
+          "application/json": {
+            schema: z.object({ result: GithubIdentitySchema })
+          }
+        },
+        description:
+          "The caller's GitHub login and current organization memberships"
+      },
+      ...authErrorResponses(),
+      500: errorResponse("Database error")
+    }
+  });
+
+  app.openapi(getGithubIdentityRoute, async (c) => {
+    const users = new UsersDatabase(getExtensionsDb(c.env.DB_EXTENSIONS));
+    const result = await users.getGithubIdentity(getAuth(c).userId);
+    if (result.error || !result.data) {
+      return c.json(
+        errorBody(result.error, "Unable to load GitHub identity"),
+        500
+      );
+    }
+
+    const login = result.data.githubLogin?.trim() || null;
+    c.header("Cache-Control", "private, no-store");
+    return c.json(
+      {
+        result: {
+          github_login: login,
+          github_orgs:
+            login && result.data.githubOrgsAvailable
+              ? result.data.githubOrgs
+              : null
+        }
+      },
+      200
+    );
   });
 
   const updateProfileRoute = createRoute({

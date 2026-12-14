@@ -35,3 +35,15 @@ export const UserSchema = z
   .openapi("User");
 
 export type User = z.infer<typeof UserSchema>;
+
+export const GithubIdentitySchema = z
+  .object({
+    github_login: z.string().nullable(),
+    github_orgs: z
+      .array(z.string())
+      .nullable()
+      .describe(
+        "GitHub organization handles from the caller's current membership snapshot. Null means the snapshot is unavailable or expired."
+      )
+  })
+  .openapi("GithubIdentity");
