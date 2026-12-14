@@ -74,7 +74,7 @@ Both content `PUT` routes and `POST /extensions/{id}/moderator-correct` require 
 - `mine`: caller's own extensions.
 - `all` (moderator only): every extension, filterable by `status` (`published`, `delisted`, `unpublished`) and `q` (case-insensitive id substring).
 
-When available, `pending_revision.name` gives the submitted extension name in owner and moderator lists. Detail reads also include the full revision content.
+Owner and moderator lists include the submitted title as `pending_revision.name` when the stored revision is readable and within the content size limit. Use the extension identifier when the title is unavailable. Detail reads also include the full revision content.
 
 Owner/moderator extension reads return four independent fields, not a derived status:
 
@@ -89,7 +89,9 @@ Owner/moderator extension reads return four independent fields, not a derived st
 
 `delisted` is orthogonal to all three: it hides the row from public reads without touching them. Adopted rows have no revisions; a live extension with no review history is normal.
 
-`GET /extensions/{id}/revisions` lists one extension's history (owner/moderator, newest first). `GET /revisions` is the global review queue (moderator only, `?status=` defaults to `pending`, oldest first). `GET /developers?scope=` (`all` default, `unapproved` for the queue; `?status=` stays as a deprecated alias and 422s when it disagrees with `?scope=`) and `GET /developers/claims?scope=` (`mine`, `pending`) follow the same pattern. `PATCH /users/me` returns the full account projection, like `GET /users/me`. `GET /users/me/github` returns the active caller's linked GitHub login and current organization memberships. A null organization list means membership data is unavailable or expired.
+`GET /extensions/{id}/revisions` lists one extension's history (owner/moderator, newest first). `GET /revisions` is the global review queue (moderator only, `?status=` defaults to `pending`, oldest first). `GET /developers?scope=` (`all` default, `unapproved` for the queue; `?status=` stays as a deprecated alias and 422s when it disagrees with `?scope=`) and `GET /developers/claims?scope=` (`mine`, `pending`) follow the same pattern. `PATCH /users/me` returns the full account projection, like `GET /users/me`.
+
+`GET /users/me/github` returns the active caller's linked GitHub login and their last stored organization snapshot if it is still fresh. The organization list is null when there is no linked login or the snapshot is unavailable or expired.
 
 Anonymous detail reads are cacheable (`Cache-Control: public`); detail reads that vary by caller send `Vary: Authorization`.
 

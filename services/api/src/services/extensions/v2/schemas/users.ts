@@ -43,7 +43,7 @@ export const GithubIdentitySchema = z
       .array(z.string())
       .nullable()
       .describe(
-        "GitHub organization handles from the caller's current membership snapshot. Null means the snapshot is unavailable or expired."
+        "GitHub organization handles from the caller's last stored membership snapshot. Null means there is no linked GitHub login or the snapshot is unavailable or expired."
       )
   })
   .openapi("GithubIdentity");

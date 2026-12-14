@@ -147,7 +147,7 @@ export function registerAccountRoutes(app: ExtensionsV2App): void {
           }
         },
         description:
-          "The caller's GitHub login and current organization memberships"
+          "The caller's linked GitHub login and stored organization snapshot"
       },
       ...authErrorResponses(),
       500: errorResponse("Database error")
@@ -164,16 +164,14 @@ export function registerAccountRoutes(app: ExtensionsV2App): void {
       );
     }
 
-    const login = result.data.githubLogin?.trim() || null;
+    const { githubLogin, githubOrgs, githubOrgsAvailable } = result.data;
+    const login = githubLogin?.trim() ? githubLogin : null;
     c.header("Cache-Control", "private, no-store");
     return c.json(
       {
         result: {
           github_login: login,
-          github_orgs:
-            login && result.data.githubOrgsAvailable
-              ? result.data.githubOrgs
-              : null
+          github_orgs: login && githubOrgsAvailable ? githubOrgs : null
         }
       },
       200
