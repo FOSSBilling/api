@@ -213,6 +213,46 @@ describe("Extensions API v2", () => {
       expect(row).toEqual({ github_orgs_expires_at: expiry });
     });
 
+    it("returns the caller's GitHub login and only fresh organization memberships", async () => {
+      const path = "/extensions/v2/users/me/github";
+      expect((await get(path, {})).status).toBe(401);
+
+      const login = " trusted ";
+      const synced = await syncIdentity("publisher-picker", {
+        ...identity,
+        github_login: login
+      });
+      expect(synced.status).toBe(200);
+      const headers = await authHeaders("publisher-picker");
+      const fresh = await get(path, headers);
+      expect(fresh.status).toBe(200);
+      expect(fresh.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(await fresh.json()).toEqual({
+        result: { github_login: login, github_orgs: ["trusted-org"] }
+      });
+
+      await db
+        .prepare("UPDATE users SET github_orgs_expires_at = ? WHERE id = ?")
+        .bind("2000-01-01T00:00:00Z", "publisher-picker")
+        .run();
+      const expired = await get(path, headers);
+      expect(expired.status).toBe(200);
+      expect(await expired.json()).toEqual({
+        result: { github_login: login, github_orgs: null }
+      });
+
+      const unlinked = await syncIdentity("publisher-picker", {
+        ...identity,
+        github_login: null
+      });
+      expect(unlinked.status).toBe(200);
+      const withoutLogin = await get(path, headers);
+      expect(withoutLogin.status).toBe(200);
+      expect(await withoutLogin.json()).toEqual({
+        result: { github_login: null, github_orgs: null }
+      });
+    });
+
     it("syncs identity, exposes owner state, and lists owned extensions", async () => {
       const headers = await authHeaders("account-1");
       const synced = await syncIdentity("account-1", {

@@ -758,7 +758,10 @@ describe("Extensions API v2 writes", () => {
       expect(
         (
           await post("/extensions/v2/extensions", headers, {
-            ...sampleCreate({ extensionId: "draft-ext" })
+            ...sampleCreate({
+              extensionId: "draft-ext",
+              name: "First Submission"
+            })
           })
         ).status
       ).toBe(201);
@@ -770,7 +773,7 @@ describe("Extensions API v2 writes", () => {
           id: string;
           identifier: string;
           published: { name: string } | null;
-          pending_revision: { id: string; identifier: string } | null;
+          pending_revision: { id: string; name?: string } | null;
           last_review: unknown;
         }>;
       };
@@ -781,7 +784,9 @@ describe("Extensions API v2 writes", () => {
       ]);
       const [draft, published] = data.result;
       expect(draft.published).toBeNull();
-      expect(draft.pending_revision).not.toBeNull();
+      expect(draft.pending_revision).toMatchObject({
+        name: "First Submission"
+      });
       expect(draft.last_review).toBeNull();
       expect(published.published).toMatchObject({ name: "Existing" });
       expect(published.pending_revision).toBeNull();
