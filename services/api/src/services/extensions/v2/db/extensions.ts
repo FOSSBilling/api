@@ -215,12 +215,7 @@ const OWNED_LIST_COLUMNS = {
   ...CARD_CONTENT_COLUMNS,
   ...DEVELOPER_COLUMNS,
   ...REVIEW_COLUMNS,
-  pendingName: sql<string | null>`CASE
-    WHEN length(CAST(${PENDING.content} AS BLOB)) <= ${MAX_CONTENT_BYTES}
-      AND json_valid(${PENDING.content})
-    THEN CASE WHEN json_type(${PENDING.content}, '$.name') = 'text'
-      THEN substr(json_extract(${PENDING.content}, '$.name'), 1, 120)
-    END END`
+  pendingName: PENDING.summaryName
 };
 
 const OWNED_COLUMNS = {
